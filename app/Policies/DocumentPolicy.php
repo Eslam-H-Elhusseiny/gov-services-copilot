@@ -15,4 +15,9 @@ class DocumentPolicy
     {
         return $user->isAdmin();
     }
+
+    public function archive(User $user): bool
+    {
+        return $user->isAdmin();
+    }
 }

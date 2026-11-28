@@ -9,8 +9,8 @@
                         </p>
                     </div>
 
-                    @php($statusLabels = ['pending' => 'Pending', 'processing' => 'Processing', 'indexed' => 'Completed', 'failed' => 'Failed'])
-                    @php($statusBadges = ['pending' => 'warning', 'processing' => 'info', 'indexed' => 'success', 'failed' => 'danger'])
+                    @php($statusLabels = ['pending' => 'Pending', 'processing' => 'Processing', 'indexed' => 'Completed', 'failed' => 'Failed', 'archived' => 'Archived'])
+                    @php($statusBadges = ['pending' => 'warning', 'processing' => 'info', 'indexed' => 'success', 'failed' => 'danger', 'archived' => 'neutral'])
 
                     @if (Auth::user()->isAdmin())
                     <!-- Failed Documents (Admin) -->
@@ -65,6 +65,15 @@
                                     <p class="text-xs text-gray-500 dark:text-gray-400">
                                         {{ $latest?->version_label ?? '—' }} &middot; {{ $latest?->created_at?->diffForHumans() ?? '—' }} &middot; {{ number_format((int) ($latest?->chunk_count ?? 0)) }} chunks
                                     </p>
+                                    @if (Auth::user()->isAdmin() && $latest !== null && ! in_array($latest->status, ['processing', 'archived'], true))
+                                        <div class="pt-1">
+                                            <x-button
+                                                wire:click="archiveDocument({{ $latest->id }})"
+                                                wire:confirm="Archive this document? It will be removed from retrieval. The original file and history are preserved."
+                                                class="text-xs"
+                                            >Archive</x-button>
+                                        </div>
+                                    @endif
                                 </div>
                             @empty
                                 <p class="text-sm text-gray-500 dark:text-gray-400 md:col-span-2">

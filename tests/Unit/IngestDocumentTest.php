@@ -324,6 +324,47 @@ final class FakeDocumentRepository implements DocumentRepository
         $this->calls[] = 'status';
         $this->statuses[] = ['status' => $status, 'failure' => $failure, 'chunkCount' => $chunkCount, 'indexed' => $indexed];
     }
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        $status = $this->version['status'] ?? null;
+
+        if (! in_array($status, ['pending', 'failed'], true)) {
+            return false;
+        }
+
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'processing', 'failure' => null, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'indexed', 'failure' => null, 'chunkCount' => $chunkCount, 'indexed' => true];
+
+        return true;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        if ($this->throwOnUpdate) {
+            throw new RuntimeException('update failed');
+        }
+
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'failed', 'failure' => $failure, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
 }
 
 final class FakeDocumentParser implements DocumentParser
