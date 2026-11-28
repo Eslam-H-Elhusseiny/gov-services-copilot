@@ -89,7 +89,7 @@ class CorpusListingTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', UploadedFile::fake()->createWithContent('doc.pdf', '%PDF-1.4 test', 'application/pdf'))
+            ->set('files', [UploadedFile::fake()->createWithContent('doc.pdf', '%PDF-1.4 test', 'application/pdf')])
             ->call('submitUpload')
             ->assertDispatched('document-uploaded');
     }
