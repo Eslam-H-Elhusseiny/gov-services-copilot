@@ -125,7 +125,7 @@ class EloquentDocumentRepositoryTest extends TestCase
         ]);
     }
 
-    public function test_clear_chunks_deletes_qdrant_before_mysql(): void
+    public function test_clear_chunks_deletes_mysql_before_qdrant(): void
     {
         $user = $this->user();
         $vector = new RecordingVectorIndex;
@@ -138,7 +138,7 @@ class EloquentDocumentRepositoryTest extends TestCase
         $repo->clearChunks($created['version_id']);
 
         $this->assertCount(2, $vector->deleted);
-        $this->assertTrue($vector->chunksStillExistAtDelete);
+        $this->assertFalse($vector->chunksStillExistAtDelete);
         $this->assertSame(0, DocumentChunk::count());
     }
 
@@ -154,7 +154,7 @@ class EloquentDocumentRepositoryTest extends TestCase
         $this->assertSame([], $vector->deleted);
     }
 
-    public function test_clear_chunks_preserves_mysql_when_qdrant_fails(): void
+    public function test_clear_chunks_deletes_mysql_even_when_qdrant_fails(): void
     {
         $user = $this->user();
         $vector = new RecordingVectorIndex;
@@ -163,13 +163,9 @@ class EloquentDocumentRepositoryTest extends TestCase
         $created = $repo->createDocumentVersion($user->id, 'law.pdf', 'hash-1', 'documents/law.pdf');
         $repo->saveChunk($created['version_id'], new TextChunk(0, 'a', null, null, null));
 
-        try {
-            $repo->clearChunks($created['version_id']);
-            $this->fail('Expected vector exception.');
-        } catch (VectorException) {
-        }
+        $repo->clearChunks($created['version_id']);
 
-        $this->assertSame(1, DocumentChunk::count());
+        $this->assertSame(0, DocumentChunk::count());
     }
 
     public function test_update_status_updates_failure_and_chunk_count(): void
