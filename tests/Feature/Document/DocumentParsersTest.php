@@ -104,6 +104,47 @@ class DocumentParsersTest extends TestCase
         $this->assertStringNotContainsString('standardperiod', $text);
     }
 
+    public function test_pdf_blocks_have_page_metadata(): void
+    {
+        $result = (new PdfDocumentParser(new Parser))->parse(base_path('docs/corpus/CIV/GOV-CIV-003_Identity-Fee-Schedule_v2.pdf'));
+
+        $this->assertNotEmpty($result->blocks);
+        $this->assertNotNull($result->blocks[0]['page']);
+        $this->assertNotNull($result->blocks[0]['section']);
+    }
+
+    public function test_docx_numbered_heading_and_false_positive_guard(): void
+    {
+        $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('gsc', true).'.docx';
+        $phpWord = new PhpWord;
+        $section = $phpWord->addSection();
+        $section->addText('1. Purpose');
+        $section->addText('1. Complete the form. Then submit it.');
+        IOFactory::createWriter($phpWord, 'Word2007')->save($path);
+
+        $result = (new DocxDocumentParser)->parse($path);
+
+        $this->assertSame('1. Purpose', $result->blocks[0]['section']);
+        $this->assertNotSame('1. Complete the form. Then submit it.', $result->blocks[0]['section']);
+
+        @unlink($path);
+    }
+
+    public function test_docx_blocks_page_is_null_without_breaks(): void
+    {
+        $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('gsc', true).'.docx';
+        $phpWord = new PhpWord;
+        $phpWord->addSection()->addText('No page break here');
+        IOFactory::createWriter($phpWord, 'Word2007')->save($path);
+
+        $result = (new DocxDocumentParser)->parse($path);
+
+        $this->assertNotEmpty($result->blocks);
+        $this->assertNull($result->blocks[0]['page']);
+
+        @unlink($path);
+    }
+
     public function test_docx_invalid_file_throws(): void
     {
         $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('gsc', true).'.docx';

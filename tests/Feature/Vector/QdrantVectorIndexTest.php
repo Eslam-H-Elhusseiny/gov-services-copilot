@@ -96,7 +96,13 @@ class QdrantVectorIndexTest extends TestCase
 
     public function test_upserts_point(): void
     {
-        Http::fake(['*' => Http::response(['result' => ['status' => 'completed']], 200)]);
+        Http::fake(function ($request) {
+            if ($request->method() === 'GET') {
+                return Http::response($this->collectionConfig(), 200);
+            }
+
+            return Http::response(['result' => ['status' => 'completed']], 200);
+        });
 
         $this->index()->upsert(new VectorPoint(123, $this->vector(), ['document_id' => 1, 'document_version_id' => 2]));
 
@@ -125,14 +131,20 @@ class QdrantVectorIndexTest extends TestCase
 
     public function test_search_uses_query_api_and_maps_results(): void
     {
-        Http::fake(['*' => Http::response([
-            'result' => [
-                'points' => [
-                    ['id' => 1, 'score' => 0.9, 'payload' => ['document_id' => 5]],
-                    ['id' => 2, 'score' => 0.5, 'payload' => ['document_id' => 6]],
+        Http::fake(function ($request) {
+            if ($request->method() === 'GET') {
+                return Http::response($this->collectionConfig(), 200);
+            }
+
+            return Http::response([
+                'result' => [
+                    'points' => [
+                        ['id' => 1, 'score' => 0.9, 'payload' => ['document_id' => 5]],
+                        ['id' => 2, 'score' => 0.5, 'payload' => ['document_id' => 6]],
+                    ],
                 ],
-            ],
-        ], 200)]);
+            ], 200);
+        });
 
         $results = $this->index()->search($this->vector(), 5);
 

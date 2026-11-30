@@ -158,7 +158,7 @@ class IngestDocumentTest extends TestCase
         $this->assertSame(range(1, count($repo->savedChunks)), $pointIds);
     }
 
-    public function test_payload_contains_only_source_identifiers(): void
+    public function test_payload_contains_source_and_chunk_metadata(): void
     {
         $repo = new FakeDocumentRepository(['id' => 1, 'document_id' => 7, 'file_path' => 'documents/x.pdf', 'status' => 'pending']);
         $parser = new FakeDocumentParser;
@@ -170,9 +170,13 @@ class IngestDocumentTest extends TestCase
         foreach ($vectors->points as $point) {
             $keys = array_keys($point->payload);
             sort($keys);
-            $this->assertSame(['document_id', 'document_version_id'], $keys);
+            $this->assertSame(['chunk_id', 'clause', 'document_id', 'document_version_id', 'page_number', 'section', 'source_filename'], $keys);
             $this->assertSame(7, $point->payload['document_id']);
             $this->assertSame(1, $point->payload['document_version_id']);
+            $this->assertSame($point->id, $point->payload['chunk_id']);
+            $this->assertSame(1, $point->payload['page_number']);
+            $this->assertNull($point->payload['section']);
+            $this->assertNull($point->payload['clause']);
         }
     }
 

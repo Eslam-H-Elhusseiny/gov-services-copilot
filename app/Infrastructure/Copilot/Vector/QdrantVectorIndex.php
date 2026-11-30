@@ -16,6 +16,8 @@ final class QdrantVectorIndex implements VectorIndex
 {
     public function __construct(private array $config) {}
 
+    private bool $ensured = false;
+
     public function ensureCollection(): void
     {
         $this->assertConfigured();
@@ -24,6 +26,7 @@ final class QdrantVectorIndex implements VectorIndex
         $status = $this->request('GET', $this->url('/collections/'.$collection))->status();
 
         if ($status === 200) {
+            $this->ensured = true;
             $this->validateExistingCollection($this->request('GET', $this->url('/collections/'.$collection))->json());
 
             return;
@@ -49,6 +52,8 @@ final class QdrantVectorIndex implements VectorIndex
         if ($create->status() >= 400) {
             throw $this->error($create->status(), $create->body());
         }
+
+        $this->ensured = true;
     }
 
     public function upsert(VectorPoint $point): void
@@ -56,6 +61,10 @@ final class QdrantVectorIndex implements VectorIndex
         $this->assertConfigured();
         $this->validateId($point->id);
         $this->validateDimensions($point->vector);
+
+        if (! $this->ensured) {
+            $this->ensureCollection();
+        }
 
         $response = $this->request('PUT', $this->url('/collections/'.$this->collection().'/points?wait=true'), [
             'points' => [
@@ -90,6 +99,10 @@ final class QdrantVectorIndex implements VectorIndex
     {
         $this->assertConfigured();
         $this->validateDimensions($vector);
+
+        if (! $this->ensured) {
+            $this->ensureCollection();
+        }
 
         $response = $this->request('POST', $this->url('/collections/'.$this->collection().'/points/query'), [
             'query' => $vector,

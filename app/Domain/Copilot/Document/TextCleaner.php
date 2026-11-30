@@ -20,7 +20,14 @@ final class TextCleaner
             $pages[$pageNumber] = $this->clean((string) $pageText);
         }
 
-        return new ParsedDocument($this->clean($document->text), $pages);
+        $blocks = [];
+
+        foreach ($document->blocks as $block) {
+            $block['text'] = $this->clean((string) $block['text']);
+            $blocks[] = $block;
+        }
+
+        return new ParsedDocument($this->clean($document->text), $pages, $blocks);
     }
 
     /**
