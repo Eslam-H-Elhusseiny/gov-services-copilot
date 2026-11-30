@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Answer\EvidenceAssessor;
+use App\Application\Copilot\Answer\GenerateAnswer;
 use App\Application\Copilot\Contracts\CaseRepository;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Document\IngestDocument;
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Document\DocumentParser;
 use App\Domain\Copilot\Document\TextChunker;
 use App\Domain\Copilot\Document\TextCleaner;
@@ -48,57 +51,6 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(GeminiProvider::class),
             ];
 
-            return new LlmProviderManager(
-                $providers,
-                $app['config']['ai.default'],
-                $app['config']['ai.fallback'],
-            );
-        });
-
-        $this->app->singleton(EmbeddingProvider::class, fn ($app) => new GeminiEmbeddingProvider($app['config']['embeddings']));
-
-        $this->app->singleton(VectorIndex::class, fn ($app) => new QdrantVectorIndex($app['config']['vector']));
-
-        $this->app->bind(KeywordSearch::class, MysqlKeywordSearch::class);
-
-        $this->app->singleton(DocumentRepository::class, EloquentDocumentRepository::class);
-
-        $this->app->bind(DocumentParser::class, function ($app) {
-            return new RoutingDocumentParser(
-                $app->make(PdfDocumentParser::class),
-                $app->make(DocxDocumentParser::class),
-            );
-        });
-                [
-                    'groq' => (string) $app['config']['ai.providers.groq.model'],
-                    'gemini' => (string) $app['config']['ai.providers.gemini.model'],
-                ],
-                $orderedGroq,
-
-        $this->app->bind(IngestDocument::class, function ($app) {
-            return new IngestDocument(
-                $app->make(DocumentRepository::class),
-                $app->make(DocumentParser::class),
-                $app->make(TextChunker::class),
-                $app->make(TextCleaner::class),
-                $app->make(EmbeddingProvider::class),
-                $app->make(VectorIndex::class),
-                (int) $app['config']['documents.chunk_size'],
-                (int) $app['config']['documents.chunk_overlap'],
-            );
-        });
-    }
-
-    /**
-     * Bootstrap any application services.
-     */
-    public function boot(): void
-    {
-        Gate::policy(ServiceCase::class, CopilotPolicy::class);
-        Gate::policy(WorkflowRun::class, CopilotPolicy::class);
-        Gate::policy(Document::class, DocumentPolicy::class);
-    }
-}
             $configuredGroq = array_map(static fn ($m) => (string) ($m['model'] ?? ''), (array) $app['config']['ai.providers.groq.models']);
             $selectedGroq = (string) $app['config']['ai.providers.groq.model'];
             $orderedGroq = [];
@@ -119,3 +71,63 @@ class AppServiceProvider extends ServiceProvider
                 }
             }
 
+            return new LlmProviderManager(
+                $providers,
+                $app['config']['ai.default'],
+                $app['config']['ai.fallback'],
+                [
+                    'groq' => (string) $app['config']['ai.providers.groq.model'],
+                    'gemini' => (string) $app['config']['ai.providers.gemini.model'],
+                ],
+                $orderedGroq,
+            );
+        });
+
+        $this->app->singleton(EmbeddingProvider::class, fn ($app) => new GeminiEmbeddingProvider($app['config']['embeddings']));
+
+        $this->app->singleton(VectorIndex::class, fn ($app) => new QdrantVectorIndex($app['config']['vector']));
+
+        $this->app->bind(KeywordSearch::class, MysqlKeywordSearch::class);
+
+        $this->app->singleton(DocumentRepository::class, EloquentDocumentRepository::class);
+
+        $this->app->bind(DocumentParser::class, function ($app) {
+            return new RoutingDocumentParser(
+                $app->make(PdfDocumentParser::class),
+                $app->make(DocxDocumentParser::class),
+            );
+        });
+
+        $this->app->bind(IngestDocument::class, function ($app) {
+            return new IngestDocument(
+                $app->make(DocumentRepository::class),
+                $app->make(DocumentParser::class),
+                $app->make(TextChunker::class),
+                $app->make(TextCleaner::class),
+                $app->make(EmbeddingProvider::class),
+                $app->make(VectorIndex::class),
+                (int) $app['config']['documents.chunk_size'],
+                (int) $app['config']['documents.chunk_overlap'],
+            );
+        });
+
+        $this->app->bind(GenerateAnswer::class, function ($app) {
+            return new GenerateAnswer(
+                $app->make(RetrieveKnowledge::class),
+                $app->make(LlmProviderManager::class),
+                new EvidenceAssessor,
+                (string) $app['config']['ai.default_model'],
+            );
+        });
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        Gate::policy(ServiceCase::class, CopilotPolicy::class);
+        Gate::policy(WorkflowRun::class, CopilotPolicy::class);
+        Gate::policy(Document::class, DocumentPolicy::class);
+    }
+}
