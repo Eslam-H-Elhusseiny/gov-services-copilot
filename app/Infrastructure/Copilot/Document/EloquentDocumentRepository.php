@@ -12,6 +12,7 @@ use App\Models\DocumentChunk;
 use App\Models\DocumentVersion;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 final class EloquentDocumentRepository implements DocumentRepository
 {
@@ -87,11 +88,17 @@ final class EloquentDocumentRepository implements DocumentRepository
             return;
         }
 
-        foreach ($ids as $id) {
-            $this->vectors->delete((int) $id);
-        }
-
+        // Delete MySQL chunks first so re-ingestion can never duplicate rows,
+        // even if Qdrant cleanup fails.
         DocumentChunk::whereIn('id', $ids)->delete();
+
+        foreach ($ids as $id) {
+            try {
+                $this->vectors->delete((int) $id);
+            } catch (Throwable) {
+                // Best-effort vector cleanup; MySQL is already clean.
+            }
+        }
     }
 
     public function findChunksByIds(array $ids): array
@@ -117,8 +124,8 @@ final class EloquentDocumentRepository implements DocumentRepository
                 'document_version_id' => (int) $chunk->document_version_id,
                 'filename' => (string) $version->document->filename,
                 'page_number' => $chunk->page_number,
-                'section' => $chunk->section,
-                'clause' => $chunk->clause,
+                'section' => $chunk->section !== null ? substr($chunk->section, 0, 255) : null,
+                'clause' => $chunk->clause !== null ? substr($chunk->clause, 0, 255) : null,
             ];
         }
 

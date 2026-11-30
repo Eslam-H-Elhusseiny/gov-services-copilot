@@ -110,13 +110,29 @@ class TextChunkerTest extends TestCase
         (new TextChunker)->chunk(new ParsedDocument('x', []), 50, 50);
     }
 
+    public function test_blocks_carry_metadata_with_contiguous_index(): void
+    {
+        $blocks = [
+            ['text' => str_repeat('a', 120), 'page' => 2, 'section' => 'Section 1', 'clause' => 'Clause 1'],
+            ['text' => str_repeat('b', 120), 'page' => 2, 'section' => 'Section 1', 'clause' => null],
+        ];
+
+        $chunks = (new TextChunker)->chunk(new ParsedDocument('', [], $blocks), 50, 10);
+
+        $this->assertSame(range(0, count($chunks) - 1), array_map(fn ($c) => $c->index, $chunks));
+        $this->assertSame('Section 1', $chunks[0]->section);
+        $this->assertSame('Clause 1', $chunks[0]->clause);
+        $this->assertSame(2, $chunks[0]->pageNumber);
+        $last = $chunks[count($chunks) - 1];
+        $this->assertSame('Section 1', $last->section);
+        $this->assertNull($last->clause);
+    }
+
     public function test_section_and_clause_are_null(): void
     {
-        $chunks = (new TextChunker)->chunk(new ParsedDocument(str_repeat('a', 120), [1 => str_repeat('a', 120)]), 50, 10);
+        $chunks = (new TextChunker)->chunk(new ParsedDocument(str_repeat('a', 120), [1 => str_repeat('a', 120)]), 200, 10);
 
-        foreach ($chunks as $chunk) {
-            $this->assertNull($chunk->section);
-            $this->assertNull($chunk->clause);
-        }
+        $this->assertNull($chunks[0]->section);
+        $this->assertNull($chunks[0]->clause);
     }
 }

@@ -26,6 +26,16 @@ final class TextChunker
         $chunks = [];
         $index = 0;
 
+        if ($document->blocks !== []) {
+            foreach ($document->blocks as $block) {
+                foreach ($this->split((string) $block['text'], $size, $overlap, $block['page'] ?? null, $index, $block['section'] ?? null, $block['clause'] ?? null) as $chunk) {
+                    $chunks[] = $chunk;
+                }
+            }
+
+            return $chunks;
+        }
+
         if ($document->pages !== []) {
             $pages = $document->pages;
             ksort($pages);
@@ -49,7 +59,7 @@ final class TextChunker
     /**
      * @return array<int, TextChunk>
      */
-    private function split(string $text, int $size, int $overlap, ?int $pageNumber, int &$index): array
+    private function split(string $text, int $size, int $overlap, ?int $pageNumber, int &$index, ?string $section = null, ?string $clause = null): array
     {
         $chunks = [];
         $length = strlen($text);
@@ -82,7 +92,7 @@ final class TextChunker
             $piece = trim($piece);
 
             if ($piece !== '') {
-                $chunks[] = new TextChunk($index++, $piece, $pageNumber, null, null);
+                $chunks[] = new TextChunk($index++, $piece, $pageNumber, $section, $clause);
             }
 
             if ($nextPosition >= $length) {

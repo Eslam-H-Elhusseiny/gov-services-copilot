@@ -21,16 +21,65 @@ final class PdfDocumentParser implements DocumentParser
         }
 
         $pages = [];
+        $blocks = [];
 
         foreach ($pdf->getPages() as $index => $page) {
             $pageText = $this->normalize((string) $page->getText());
 
             if (trim($pageText) !== '') {
                 $pages[$index + 1] = $pageText;
+                $blocks = array_merge($blocks, $this->blocks($pageText, $index + 1));
             }
         }
 
-        return new ParsedDocument($this->normalize((string) $pdf->getText()), $pages);
+        return new ParsedDocument($this->normalize((string) $pdf->getText()), $pages, $blocks);
+    }
+
+    /**
+     * @return array<int, array{text: string, page: int, section: string|null, clause: string|null}>
+     */
+    private function blocks(string $text, int $pageNumber): array
+    {
+        $blocks = [];
+        $buffer = [];
+        $section = null;
+        $clause = null;
+
+        foreach (preg_split('/\n+/', $text) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+
+            if (preg_match('/^\s*(?:Article|Section|مادة|بند)\s+\S+/i', $line) || $this->isNumberedHeading($line)) {
+                $section = $line;
+            } elseif (preg_match('/^\s*Clause\s+\S+/i', $line) || $this->isClauseItem($line)) {
+                $clause = $line;
+            }
+
+            $buffer[] = $line;
+
+            if (preg_match('/^\s*(?:Article|Section|Clause|مادة|بند)\s+\S+/i', $line) || $this->isNumberedHeading($line) || $this->isClauseItem($line)) {
+                $blocks[] = ['text' => implode(' ', $buffer), 'page' => $pageNumber, 'section' => $section, 'clause' => $clause];
+                $buffer = [];
+            }
+        }
+
+        if ($buffer !== []) {
+            $blocks[] = ['text' => implode(' ', $buffer), 'page' => $pageNumber, 'section' => $section, 'clause' => $clause];
+        }
+
+        return $blocks;
+    }
+
+    private function isNumberedHeading(string $line): bool
+    {
+        return (bool) preg_match('/^\s*\d{1,2}\.\s+[A-Z][^.!?]{1,50}$/u', $line);
+    }
+
+    private function isClauseItem(string $line): bool
+    {
+        return (bool) preg_match('/^\s*(?:\d+(?:\.\d+)+|[a-z]\)|\([a-z0-9]+\))\s+\S+/i', $line);
     }
 
     private function normalize(string $text): string

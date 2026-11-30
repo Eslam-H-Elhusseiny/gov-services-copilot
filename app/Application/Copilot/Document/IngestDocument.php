@@ -71,6 +71,11 @@ final class IngestDocument
                     [
                         'document_version_id' => $versionId,
                         'document_id' => $version['document_id'],
+                        'chunk_id' => $chunkId,
+                        'page_number' => $chunk->pageNumber,
+                        'section' => $chunk->section !== null ? substr($chunk->section, 0, 255) : null,
+                        'clause' => $chunk->clause !== null ? substr($chunk->clause, 0, 255) : null,
+                        'source_filename' => $version['filename'] ?? null,
                     ],
                 ));
             }
