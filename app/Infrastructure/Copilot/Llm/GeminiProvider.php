@@ -11,6 +11,7 @@ use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\Llm\ToolCall;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 final class GeminiProvider implements LlmProvider
 {
@@ -86,17 +87,25 @@ final class GeminiProvider implements LlmProvider
 
         $start = microtime(true);
 
+        Log::info('llm request started', ['provider' => 'gemini', 'model' => (string) $request->model]);
+
         try {
             $response = Http::timeout((int) $this->config['timeout'])->post($url, $body);
         } catch (ConnectionException) {
+            Log::warning('llm request failed', ['provider' => 'gemini', 'model' => (string) $request->model, 'status' => 'connection']);
+
             throw new LlmProviderException($this->name(), 'Connection to Gemini failed.', null, true);
         }
 
         $durationMs = (int) round((microtime(true) - $start) * 1000);
 
         if ($response->status() >= 400) {
+            Log::warning('llm request failed', ['provider' => 'gemini', 'model' => (string) $request->model, 'status' => $response->status()]);
+
             throw $this->error($response->status(), $response->body());
         }
+
+        Log::info('llm request succeeded', ['provider' => 'gemini', 'model' => (string) $request->model]);
 
         $json = $response->json();
         $parts = $json['candidates'][0]['content']['parts'] ?? [];

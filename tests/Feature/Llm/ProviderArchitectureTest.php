@@ -212,7 +212,8 @@ class ProviderArchitectureTest extends TestCase
         $response = app(LlmProviderManager::class)->generate($this->textRequest());
 
         $this->assertSame('gemini', $response->provider);
-        Http::assertSentCount(2);
+        // 3 configured Groq models attempted, then the Gemini fallback.
+        Http::assertSentCount(4);
     }
 
     public function test_non_retryable_error_does_not_trigger_fallback(): void

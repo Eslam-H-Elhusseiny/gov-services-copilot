@@ -69,6 +69,11 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(DocxDocumentParser::class),
             );
         });
+                [
+                    'groq' => (string) $app['config']['ai.providers.groq.model'],
+                    'gemini' => (string) $app['config']['ai.providers.gemini.model'],
+                ],
+                $orderedGroq,
 
         $this->app->bind(IngestDocument::class, function ($app) {
             return new IngestDocument(
@@ -94,3 +99,23 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Document::class, DocumentPolicy::class);
     }
 }
+            $configuredGroq = array_map(static fn ($m) => (string) ($m['model'] ?? ''), (array) $app['config']['ai.providers.groq.models']);
+            $selectedGroq = (string) $app['config']['ai.providers.groq.model'];
+            $orderedGroq = [];
+
+            if ($selectedGroq !== '' && ! in_array($selectedGroq, $configuredGroq, true)) {
+                $orderedGroq[] = ['model' => $selectedGroq];
+            }
+
+            foreach ($configuredGroq as $model) {
+                if ($model === $selectedGroq) {
+                    $orderedGroq[] = ['model' => $model];
+                }
+            }
+
+            foreach ($configuredGroq as $model) {
+                if ($model !== $selectedGroq) {
+                    $orderedGroq[] = ['model' => $model];
+                }
+            }
+
