@@ -8,6 +8,7 @@ use App\Jobs\ProcessDocumentJob;
 use App\Models\Document;
 use App\Models\DocumentVersion;
 use App\Models\User;
+use Illuminate\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
@@ -59,7 +60,7 @@ class DocumentUploadTest extends TestCase
     {
         $html = Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf())
+            ->set('files', [$this->pdf()])
             ->html();
 
         $this->assertDoesNotMatchRegularExpression('/<button[^>]*\sdisabled[\s>]/', $html);
@@ -80,7 +81,7 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf())
+            ->set('files', [$this->pdf()])
             ->call('submitUpload')
             ->assertHasNoErrors();
 
@@ -95,7 +96,7 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->docx())
+            ->set('files', [$this->docx()])
             ->call('submitUpload')
             ->assertHasNoErrors();
 
@@ -107,12 +108,17 @@ class DocumentUploadTest extends TestCase
         Storage::fake('local');
         Queue::fake();
 
-        Livewire::actingAs($this->admin())
+        $component = Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', UploadedFile::fake()->createWithContent('doc.txt', 'plain', 'text/plain'))
+            ->set('files', [UploadedFile::fake()->createWithContent('doc.txt', 'plain', 'text/plain')])
             ->call('submitUpload')
-            ->assertHasErrors('file');
+            ->assertHasNoErrors();
 
+        $results = $component->get('results');
+        $this->assertCount(1, $results);
+        $this->assertSame('error', $results[0]['type']);
+
+        $this->assertCount(0, Storage::disk('local')->files('documents'));
         Queue::assertNothingPushed();
     }
 
@@ -121,14 +127,23 @@ class DocumentUploadTest extends TestCase
         Storage::fake('local');
         Queue::fake();
 
-        $big = UploadedFile::fake()->createWithContent('big.pdf', str_repeat('a', 21 * 1024 * 1024), 'application/pdf');
+        // Lower the configured limit so the size check is exercised without a
+        // 20 MB fake payload (which Livewire's test harness will not accept).
+        config(['documents.max_upload_kb' => 1]);
 
-        Livewire::actingAs($this->admin())
+        $big = UploadedFile::fake()->createWithContent('big.pdf', str_repeat('a', 2 * 1024), 'application/pdf');
+
+        $component = Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $big)
+            ->set('files', [$big])
             ->call('submitUpload')
-            ->assertHasErrors('file');
+            ->assertHasNoErrors();
 
+        $results = $component->get('results');
+        $this->assertCount(1, $results);
+        $this->assertSame('error', $results[0]['type']);
+
+        $this->assertCount(0, Storage::disk('local')->files('documents'));
         Queue::assertNothingPushed();
     }
 
@@ -138,8 +153,8 @@ class DocumentUploadTest extends TestCase
         Queue::fake();
         $admin = $this->admin();
 
-        Livewire::actingAs($admin)->test('document-upload')->set('file', $this->pdf())->call('submitUpload');
-        Livewire::actingAs($admin)->test('document-upload')->set('file', $this->pdf())->call('submitUpload');
+        Livewire::actingAs($admin)->test('document-upload')->set('files', [$this->pdf()])->call('submitUpload');
+        Livewire::actingAs($admin)->test('document-upload')->set('files', [$this->pdf()])->call('submitUpload');
 
         $this->assertSame(1, DocumentVersion::count());
         $this->assertCount(1, Storage::disk('local')->files('documents'));
@@ -153,7 +168,7 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf())
+            ->set('files', [$this->pdf()])
             ->call('submitUpload');
 
         $this->assertCount(0, Storage::disk('local')->files('documents'));
@@ -167,7 +182,7 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf())
+            ->set('files', [$this->pdf()])
             ->call('submitUpload');
 
         $version = DocumentVersion::first();
@@ -183,7 +198,7 @@ class DocumentUploadTest extends TestCase
         try {
             Livewire::actingAs($this->officer())
                 ->test('document-upload')
-                ->set('file', $this->pdf())
+                ->set('files', [$this->pdf()])
                 ->call('submitUpload');
         } catch (\Throwable) {
             // Authorization (or Livewire render) error — the action is blocked.
@@ -201,7 +216,7 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf())
+            ->set('files', [$this->pdf()])
             ->call('submitUpload');
 
         $path = DocumentVersion::first()->file_path;
@@ -217,10 +232,132 @@ class DocumentUploadTest extends TestCase
 
         Livewire::actingAs($this->admin())
             ->test('document-upload')
-            ->set('file', $this->pdf('law.pdf'))
+            ->set('files', [$this->pdf('law.pdf')])
             ->call('submitUpload');
 
         $this->assertSame('law.pdf', Document::first()->filename);
+    }
+
+    public function test_multiple_valid_files_create_one_version_and_job_each(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+
+        $one = UploadedFile::fake()->createWithContent('one.pdf', self::PDF.'one', 'application/pdf');
+        $two = UploadedFile::fake()->createWithContent('two.pdf', self::PDF.'two', 'application/pdf');
+
+        Livewire::actingAs($this->admin())
+            ->test('document-upload')
+            ->set('files', [$one, $two, $this->docx()])
+            ->call('submitUpload')
+            ->assertHasNoErrors();
+
+        $this->assertSame(3, DocumentVersion::count());
+        $this->assertSame(3, Document::count());
+        $this->assertCount(3, Storage::disk('local')->files('documents'));
+        Queue::assertPushed(ProcessDocumentJob::class, 3);
+    }
+
+    public function test_mixed_valid_and_invalid_files_processes_valid_ones(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+
+        $component = Livewire::actingAs($this->admin())
+            ->test('document-upload')
+            ->set('files', [
+                $this->pdf('good.pdf'),
+                UploadedFile::fake()->createWithContent('bad.txt', 'plain', 'text/plain'),
+            ])
+            ->call('submitUpload');
+
+        // The valid file is processed; the invalid one is rejected individually.
+        $this->assertSame(1, DocumentVersion::count());
+        $this->assertCount(1, Storage::disk('local')->files('documents'));
+        Queue::assertPushed(ProcessDocumentJob::class, 1);
+
+        $results = $component->get('results');
+        $this->assertCount(2, $results);
+        $this->assertSame('success', $results[0]['type']);
+        $this->assertSame('error', $results[1]['type']);
+    }
+
+    public function test_duplicate_files_in_same_batch_are_not_double_ingested(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+
+        // Two files with identical content in one batch.
+        $pdf = self::PDF;
+
+        Livewire::actingAs($this->admin())
+            ->test('document-upload')
+            ->set('files', [
+                UploadedFile::fake()->createWithContent('a.pdf', $pdf, 'application/pdf'),
+                UploadedFile::fake()->createWithContent('b.pdf', $pdf, 'application/pdf'),
+            ])
+            ->call('submitUpload');
+
+        // Only one version is stored; the duplicate is rejected and no second job.
+        $this->assertSame(1, DocumentVersion::count());
+        Queue::assertPushed(ProcessDocumentJob::class, 1);
+    }
+
+    public function test_batch_limit_rejects_more_than_ten_files(): void
+    {
+        Storage::fake('local');
+        Queue::fake();
+
+        $files = [];
+        for ($i = 0; $i < 11; $i++) {
+            $files[] = $this->pdf("file{$i}.pdf");
+        }
+
+        Livewire::actingAs($this->admin())
+            ->test('document-upload')
+            ->set('files', $files)
+            ->call('submitUpload')
+            ->assertHasErrors('files');
+
+        $this->assertSame(0, DocumentVersion::count());
+        $this->assertCount(0, Storage::disk('local')->files('documents'));
+        Queue::assertNothingPushed();
+    }
+
+    public function test_livewire_temporary_upload_limit_is_twenty_megabytes(): void
+    {
+        // The vendor default caps Livewire temp uploads at 12 MB, below the
+        // application's 20 MB per-file limit. config/livewire.php raises it so the
+        // effective temporary upload limit matches documents.max_upload_kb.
+        $rules = config('livewire.temporary_file_upload.rules');
+
+        $this->assertContains('max:20480', $rules);
+        $this->assertSame(20480, (int) config('documents.max_upload_kb'));
+    }
+
+    public function test_dispatch_failure_keeps_file_and_marks_version_failed(): void
+    {
+        Storage::fake('local');
+        $admin = $this->admin();
+
+        $dispatcher = \Mockery::mock(Dispatcher::class);
+        $dispatcher->shouldReceive('dispatch')->once()->andThrow(new \RuntimeException('queue unavailable'));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        $component = Livewire::actingAs($admin)
+            ->test('document-upload')
+            ->set('files', [$this->pdf()])
+            ->call('submitUpload');
+
+        $results = $component->get('results');
+        $this->assertCount(1, $results);
+        $this->assertSame('error', $results[0]['type']);
+
+        // The version already exists and is marked failed (retryable), not pending.
+        $this->assertDatabaseHas('document_versions', ['status' => 'failed']);
+
+        // The stored file is retained so the retry workflow can re-dispatch it.
+        $this->assertCount(1, Storage::disk('local')->files('documents'));
     }
 }
 
@@ -249,4 +386,26 @@ final class FailingUploadRepository implements DocumentRepository
     public function clearChunks(int $versionId): void {}
 
     public function updateStatus(int $versionId, string $status, ?string $failure = null, ?int $chunkCount = null, bool $indexed = false): void {}
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        return false;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        return false;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        return false;
+    }
 }

@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Answer\EvidenceAssessor;
+use App\Application\Copilot\Answer\GenerateAnswer;
 use App\Application\Copilot\Contracts\CaseRepository;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Document\IngestDocument;
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Document\DocumentParser;
 use App\Domain\Copilot\Document\TextChunker;
 use App\Domain\Copilot\Document\TextCleaner;
@@ -48,10 +51,35 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(GeminiProvider::class),
             ];
 
+            $configuredGroq = array_map(static fn ($m) => (string) ($m['model'] ?? ''), (array) $app['config']['ai.providers.groq.models']);
+            $selectedGroq = (string) $app['config']['ai.providers.groq.model'];
+            $orderedGroq = [];
+
+            if ($selectedGroq !== '' && ! in_array($selectedGroq, $configuredGroq, true)) {
+                $orderedGroq[] = ['model' => $selectedGroq];
+            }
+
+            foreach ($configuredGroq as $model) {
+                if ($model === $selectedGroq) {
+                    $orderedGroq[] = ['model' => $model];
+                }
+            }
+
+            foreach ($configuredGroq as $model) {
+                if ($model !== $selectedGroq) {
+                    $orderedGroq[] = ['model' => $model];
+                }
+            }
+
             return new LlmProviderManager(
                 $providers,
                 $app['config']['ai.default'],
                 $app['config']['ai.fallback'],
+                [
+                    'groq' => (string) $app['config']['ai.providers.groq.model'],
+                    'gemini' => (string) $app['config']['ai.providers.gemini.model'],
+                ],
+                $orderedGroq,
             );
         });
 
@@ -80,6 +108,15 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(VectorIndex::class),
                 (int) $app['config']['documents.chunk_size'],
                 (int) $app['config']['documents.chunk_overlap'],
+            );
+        });
+
+        $this->app->bind(GenerateAnswer::class, function ($app) {
+            return new GenerateAnswer(
+                $app->make(RetrieveKnowledge::class),
+                $app->make(LlmProviderManager::class),
+                new EvidenceAssessor,
+                (string) $app['config']['ai.default_model'],
             );
         });
     }

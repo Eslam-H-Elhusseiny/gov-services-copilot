@@ -11,6 +11,7 @@ use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\Llm\ToolCall;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 final class GroqProvider implements LlmProvider
 {
@@ -104,19 +105,27 @@ final class GroqProvider implements LlmProvider
 
         $start = microtime(true);
 
+        Log::info('llm request started', ['provider' => 'groq', 'model' => (string) $request->model]);
+
         try {
             $response = Http::withToken((string) $this->config['key'])
                 ->timeout((int) $this->config['timeout'])
                 ->post($this->config['base_uri'].'/chat/completions', $body);
         } catch (ConnectionException) {
+            Log::warning('llm request failed', ['provider' => 'groq', 'model' => (string) $request->model, 'status' => 'connection']);
+
             throw new LlmProviderException($this->name(), 'Connection to Groq failed.', null, true);
         }
 
         $durationMs = (int) round((microtime(true) - $start) * 1000);
 
         if ($response->status() >= 400) {
+            Log::warning('llm request failed', ['provider' => 'groq', 'model' => (string) $request->model, 'status' => $response->status()]);
+
             throw $this->error($response->status(), $response->body());
         }
+
+        Log::info('llm request succeeded', ['provider' => 'groq', 'model' => (string) $request->model]);
 
         $json = $response->json();
         $message = $json['choices'][0]['message'] ?? [];

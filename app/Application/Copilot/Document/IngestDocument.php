@@ -35,11 +35,13 @@ final class IngestDocument
             throw new RuntimeException('Document version not found.');
         }
 
-        if ($version['status'] === 'indexed') {
+        // Atomically claim pending|failed versions. Archived, processing, and
+        // already-indexed versions are left untouched (archived can never be
+        // reprocessed, and a running job cannot be double-claimed).
+        if (! $this->repository->claimForProcessing($versionId)) {
             return;
         }
 
-        $this->repository->updateStatus($versionId, 'processing');
         $this->repository->clearChunks($versionId);
 
         try {
@@ -59,6 +61,7 @@ final class IngestDocument
 
         try {
             foreach ($chunks as $chunk) {
+                $chunk = $this->cleaner->cleanChunk($chunk);
                 $chunkId = $this->repository->saveChunk($versionId, $chunk);
                 $embedding = $this->embeddings->embed($chunk->content);
 
@@ -83,13 +86,20 @@ final class IngestDocument
             throw $e;
         }
 
-        $this->repository->updateStatus($versionId, 'indexed', null, count($chunks), true);
+        if (! $this->repository->finalizeIfProcessing($versionId, count($chunks))) {
+            // The version was archived (or is no longer processing) while this job
+            // ran. Remove the vectors created this run, strictly scoped to this
+            // version's chunk ids. Cleanup failures propagate (not swallowed).
+            $this->repository->deleteVectorsForVersion($versionId);
+
+            return;
+        }
     }
 
     private function markFailed(int $versionId, string $message): void
     {
         try {
-            $this->repository->updateStatus($versionId, 'failed', $this->sanitize($message));
+            $this->repository->failIfProcessing($versionId, $this->sanitize($message));
         } catch (Throwable) {
             // A secondary status-update failure must not mask the original exception.
         }

@@ -6,6 +6,7 @@ use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Document\DuplicateDocumentException;
 use App\Domain\Copilot\Document\TextChunk;
 use App\Domain\Copilot\Vector\VectorIndex;
+use App\Models\AuditLog;
 use App\Models\Document;
 use App\Models\DocumentChunk;
 use App\Models\DocumentVersion;
@@ -153,6 +154,83 @@ final class EloquentDocumentRepository implements DocumentRepository
         }
 
         $version->forceFill($attributes)->save();
+    }
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return DB::transaction(function () use ($versionId, $adminId) {
+            $version = DocumentVersion::with('document')->find($versionId);
+
+            if ($version === null) {
+                return false;
+            }
+
+            $claimed = DocumentVersion::where('id', $versionId)
+                ->whereIn('status', ['indexed', 'failed', 'pending'])
+                ->update(['status' => 'archived']);
+
+            if ($claimed === 0) {
+                return false;
+            }
+
+            AuditLog::create([
+                'user_id' => $adminId,
+                'action' => 'ARCHIVE_DOCUMENT',
+                'subject_type' => Document::class,
+                'subject_id' => $version->document_id,
+                'details' => [
+                    'version_id' => $versionId,
+                    'filename' => (string) ($version->document?->filename ?? ''),
+                ],
+                'created_at' => now(),
+            ]);
+
+            return true;
+        });
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void
+    {
+        $ids = DocumentChunk::where('document_version_id', $versionId)->pluck('id')->all();
+
+        foreach ($ids as $id) {
+            $this->vectors->delete((int) $id);
+        }
+    }
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        $claimed = DocumentVersion::where('id', $versionId)
+            ->whereIn('status', ['pending', 'failed'])
+            ->update(['status' => 'processing']);
+
+        return $claimed > 0;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        $finalized = DocumentVersion::where('id', $versionId)
+            ->where('status', 'processing')
+            ->update([
+                'status' => 'indexed',
+                'chunk_count' => $chunkCount,
+                'indexed_at' => now(),
+                'failure_details' => null,
+            ]);
+
+        return $finalized > 0;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        $failed = DocumentVersion::where('id', $versionId)
+            ->where('status', 'processing')
+            ->update([
+                'status' => 'failed',
+                'failure_details' => $this->sanitizeFailure($failure),
+            ]);
+
+        return $failed > 0;
     }
 
     public static function isDuplicateContentHash(QueryException $e): bool

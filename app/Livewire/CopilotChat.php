@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Application\Copilot\ApproveResponse;
 use App\Application\Copilot\DeleteCase;
+use App\Application\Copilot\Document\ArchiveDocument;
 use App\Application\Copilot\RejectResponse;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Application\Copilot\SubmitConsultation;
@@ -436,6 +437,27 @@ class CopilotChat extends Component
         }
 
         $this->dispatch('toast', type: 'success', message: 'Document queued for reprocessing.');
+    }
+
+    public function archiveDocument(int $versionId, ArchiveDocument $archive): void
+    {
+        try {
+            Gate::authorize('archive', Document::class);
+        } catch (AuthorizationException) {
+            $this->dispatch('toast', type: 'error', message: 'You are not authorized to archive documents.');
+
+            return;
+        }
+
+        try {
+            $archive->handle($versionId, Auth::id());
+        } catch (\Throwable $e) {
+            $this->dispatch('toast', type: 'error', message: 'Could not archive the document. Please try again.');
+
+            return;
+        }
+
+        $this->dispatch('toast', type: 'success', message: 'Document archived and removed from retrieval.');
     }
 
     public function searchKnowledge(RetrieveKnowledge $retrieve): void

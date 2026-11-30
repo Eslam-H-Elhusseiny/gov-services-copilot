@@ -88,6 +88,22 @@ class DocumentParsersTest extends TestCase
         @unlink($path);
     }
 
+    public function test_docx_break_elements_become_spaces_without_splitting_words(): void
+    {
+        $path = base_path('docs/corpus/BDC/GOV-BDC-001_Birth-Registration_v1.docx');
+
+        if (! is_file($path)) {
+            $this->markTestSkipped('Corpus fixture not present.');
+        }
+
+        $text = (new DocxDocumentParser)->parse($path)->text;
+
+        $this->assertStringContainsString('at home', $text);
+        $this->assertStringNotContainsString('athome', $text);
+        $this->assertStringContainsString('standard period', $text);
+        $this->assertStringNotContainsString('standardperiod', $text);
+    }
+
     public function test_docx_invalid_file_throws(): void
     {
         $path = sys_get_temp_dir().DIRECTORY_SEPARATOR.uniqid('gsc', true).'.docx';

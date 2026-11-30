@@ -64,6 +64,53 @@ class IngestDocumentTest extends TestCase
         $this->assertStringContainsString('”', $content);
     }
 
+    public function test_byte_split_fragment_is_normalized_before_persistence_and_embedding(): void
+    {
+        $text = "A \u{2014} B"; // em dash: bytes E2 80 94
+        $chunker = new TextChunker;
+
+        $size = null;
+        $rawInvalid = null;
+
+        foreach ([2, 3, 4, 5, 6] as $candidate) {
+            $chunks = $chunker->chunk(new ParsedDocument('', [1 => $text]), $candidate, 0);
+
+            foreach ($chunks as $candidate_chunk) {
+                if (! mb_check_encoding($candidate_chunk->content, 'UTF-8')
+                    && str_contains($candidate_chunk->content, "\x94")) {
+                    $size = $candidate;
+                    $rawInvalid = $candidate_chunk;
+
+                    break 2;
+                }
+            }
+        }
+
+        $this->assertNotNull($rawInvalid, 'Expected byte-based chunking to leave an isolated 0x94 continuation byte.');
+        $this->assertFalse(mb_check_encoding($rawInvalid->content, 'UTF-8'));
+        $this->assertStringContainsString("\x94", $rawInvalid->content);
+
+        $repo = new FakeDocumentRepository(['id' => 1, 'document_id' => 7, 'file_path' => 'documents/x.pdf', 'status' => 'pending']);
+        $parser = new FakeDocumentParser;
+        $parser->document = new ParsedDocument('', [1 => $text]);
+        $embeddings = new FakeEmbeddingProvider;
+        $vectors = new FakeVectorIndex;
+
+        $this->useCase($repo, $parser, $embeddings, $vectors, $size, 0)->execute(1);
+
+        $this->assertNotEmpty($repo->savedChunks);
+        $this->assertCount(count($repo->savedChunks), $embeddings->texts);
+
+        foreach ($repo->savedChunks as $index => $saved) {
+            $this->assertTrue(mb_check_encoding($saved->content, 'UTF-8'));
+            $this->assertNotSame('', $saved->content);
+            $this->assertSame($saved->content, $embeddings->texts[$index]);
+        }
+
+        $status = $this->lastStatus($repo);
+        $this->assertSame('indexed', $status['status']);
+    }
+
     public function test_already_indexed_returns_without_work(): void
     {
         $repo = new FakeDocumentRepository(['id' => 1, 'document_id' => 7, 'file_path' => 'documents/x.pdf', 'status' => 'indexed']);
@@ -324,6 +371,47 @@ final class FakeDocumentRepository implements DocumentRepository
         $this->calls[] = 'status';
         $this->statuses[] = ['status' => $status, 'failure' => $failure, 'chunkCount' => $chunkCount, 'indexed' => $indexed];
     }
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        $status = $this->version['status'] ?? null;
+
+        if (! in_array($status, ['pending', 'failed'], true)) {
+            return false;
+        }
+
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'processing', 'failure' => null, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'indexed', 'failure' => null, 'chunkCount' => $chunkCount, 'indexed' => true];
+
+        return true;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        if ($this->throwOnUpdate) {
+            throw new RuntimeException('update failed');
+        }
+
+        $this->calls[] = 'status';
+        $this->statuses[] = ['status' => 'failed', 'failure' => $failure, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
 }
 
 final class FakeDocumentParser implements DocumentParser
@@ -356,6 +444,8 @@ final class FakeEmbeddingProvider implements EmbeddingProvider
 {
     public ?Throwable $throw = null;
 
+    public array $texts = [];
+
     public function name(): string
     {
         return 'fake';
@@ -371,6 +461,8 @@ final class FakeEmbeddingProvider implements EmbeddingProvider
         if ($this->throw !== null) {
             throw $this->throw;
         }
+
+        $this->texts[] = $text;
 
         return new EmbeddingResult('fake', 'fake-model', 3, [0.1, 0.2, 0.3], null);
     }

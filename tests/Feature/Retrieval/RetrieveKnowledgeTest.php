@@ -241,4 +241,26 @@ final class FakeDocumentRepository implements DocumentRepository
     }
 
     public function updateStatus(int $versionId, string $status, ?string $failure = null, ?int $chunkCount = null, bool $indexed = false): void {}
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        return false;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        return false;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        return false;
+    }
 }

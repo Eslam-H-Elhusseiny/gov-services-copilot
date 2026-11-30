@@ -265,6 +265,40 @@ final class RecordingDocumentRepository implements DocumentRepository
     {
         $this->updates[] = ['versionId' => $versionId, 'status' => $status, 'failure' => $failure, 'chunkCount' => $chunkCount, 'indexed' => $indexed];
     }
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        $status = $this->version['status'] ?? null;
+
+        if (! in_array($status, ['pending', 'failed'], true)) {
+            return false;
+        }
+
+        $this->updates[] = ['versionId' => $versionId, 'status' => 'processing', 'failure' => null, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        $this->updates[] = ['versionId' => $versionId, 'status' => 'indexed', 'failure' => null, 'chunkCount' => $chunkCount, 'indexed' => true];
+
+        return true;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        $this->updates[] = ['versionId' => $versionId, 'status' => 'failed', 'failure' => $failure, 'chunkCount' => null, 'indexed' => false];
+
+        return true;
+    }
 }
 
 final class ThrowingDocumentRepository implements DocumentRepository
@@ -294,5 +328,27 @@ final class ThrowingDocumentRepository implements DocumentRepository
     public function updateStatus(int $versionId, string $status, ?string $failure = null, ?int $chunkCount = null, bool $indexed = false): void
     {
         throw new RuntimeException('status update failed');
+    }
+
+    public function archiveVersion(int $versionId, int $adminId): bool
+    {
+        return false;
+    }
+
+    public function deleteVectorsForVersion(int $versionId): void {}
+
+    public function claimForProcessing(int $versionId): bool
+    {
+        return false;
+    }
+
+    public function finalizeIfProcessing(int $versionId, int $chunkCount): bool
+    {
+        return false;
+    }
+
+    public function failIfProcessing(int $versionId, string $failure): bool
+    {
+        return false;
     }
 }
