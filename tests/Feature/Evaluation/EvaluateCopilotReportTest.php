@@ -106,6 +106,15 @@ class EvaluateCopilotReportTest extends TestCase
         $this->bindFakes();
         Sleep::fake();
 
+        config([
+            'ai.providers.groq.model' => 'qwen/qwen3.8-27b',
+            'ai.providers.groq.models' => [
+                ['model' => 'qwen/qwen3.8-27b'],
+                ['model' => 'openai/gpt-oss-120b'],
+                ['model' => 'openai/gpt-oss-20b'],
+            ],
+        ]);
+
         $relative = 'storage/framework/testing/eval/single.md';
         $absolute = base_path($relative);
         File::deleteDirectory(base_path('storage/framework/testing/eval'));
