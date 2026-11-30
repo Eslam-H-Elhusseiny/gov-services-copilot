@@ -4,8 +4,10 @@ namespace App\Infrastructure\Copilot\Document;
 
 use App\Domain\Copilot\Document\DocumentParser;
 use App\Domain\Copilot\Document\ParsedDocument;
+use PhpOffice\PhpWord\Element\PageBreak;
 use PhpOffice\PhpWord\Element\Table;
 use PhpOffice\PhpWord\Element\Text;
+use PhpOffice\PhpWord\Element\TextBreak;
 use PhpOffice\PhpWord\Element\TextRun;
 use PhpOffice\PhpWord\IOFactory;
 use RuntimeException;
@@ -25,6 +27,10 @@ final class DocxDocumentParser implements DocumentParser
 
         foreach ($phpWord->getSections() as $section) {
             foreach ($section->getElements() as $element) {
+                if ($element instanceof PageBreak) {
+                    continue;
+                }
+
                 $text = $this->elementText($element);
 
                 if (trim($text) !== '') {
@@ -38,6 +44,10 @@ final class DocxDocumentParser implements DocumentParser
 
     private function elementText(mixed $element): string
     {
+        if ($element instanceof TextBreak) {
+            return ' ';
+        }
+
         if ($element instanceof Text) {
             return (string) $element->getText();
         }
@@ -49,7 +59,7 @@ final class DocxDocumentParser implements DocumentParser
                 $parts[] = $this->elementText($child);
             }
 
-            return implode('', $parts);
+            return (string) preg_replace('/ {2,}/', ' ', implode('', $parts));
         }
 
         if ($element instanceof Table) {
@@ -75,7 +85,7 @@ final class DocxDocumentParser implements DocumentParser
                 $parts[] = $this->elementText($child);
             }
 
-            return implode('', $parts);
+            return (string) preg_replace('/ {2,}/', ' ', implode('', $parts));
         }
 
         return method_exists($element, 'getText') ? (string) $element->getText() : '';

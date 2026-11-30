@@ -61,6 +61,7 @@ final class IngestDocument
 
         try {
             foreach ($chunks as $chunk) {
+                $chunk = $this->cleaner->cleanChunk($chunk);
                 $chunkId = $this->repository->saveChunk($versionId, $chunk);
                 $embedding = $this->embeddings->embed($chunk->content);
 
