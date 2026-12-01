@@ -24,5 +24,6 @@ final class WorkflowResult
         public readonly ?string $provider = null,
         public readonly ?string $model = null,
         public readonly ?string $error = null,
+        public readonly ?int $runId = null,
     ) {}
 }

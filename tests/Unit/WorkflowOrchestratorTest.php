@@ -6,6 +6,7 @@ use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
 use App\Application\Copilot\Agents\ProcedureResolverAgent;
 use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\EvidenceAssessor;
+use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Llm\LlmProviderManager;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
@@ -29,6 +30,8 @@ use PHPUnit\Framework\TestCase;
 
 class WorkflowOrchestratorTest extends TestCase
 {
+    private WorkflowRunStore $store;
+
     public function test_state_machine_allows_valid_transitions_and_blocks_invalid_ones(): void
     {
         $sm = new WorkflowStateMachine;
@@ -45,24 +48,27 @@ class WorkflowOrchestratorTest extends TestCase
     {
         $orchestrator = $this->makeOrchestrator(chunks: [], llmText: 'unused');
 
-        $result = $orchestrator->run(1, 'hi');
+        $result = $orchestrator->run(99, 1, 'hi');
 
         $this->assertSame(WorkflowState::NeedsInformation, $result->finalState);
+        $this->assertSame(99, $result->runId);
         $this->assertSame([
             WorkflowState::Received,
             WorkflowState::EligibilityCheck,
             WorkflowState::NeedsInformation,
         ], $result->stateHistory);
         $this->assertNotEmpty($result->missingInformation);
+        $this->assertCount(0, $this->store->drafts);
     }
 
     public function test_orchestrator_refuses_when_evidence_is_insufficient(): void
     {
         $orchestrator = $this->makeOrchestrator(chunks: [], llmText: 'unused');
 
-        $result = $orchestrator->run(1, 'What are the fees for a building permit?');
+        $result = $orchestrator->run(99, 1, 'What are the fees for a building permit?');
 
         $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertSame(99, $result->runId);
         $this->assertSame([
             WorkflowState::Received,
             WorkflowState::EligibilityCheck,
@@ -70,6 +76,7 @@ class WorkflowOrchestratorTest extends TestCase
             WorkflowState::Failed,
         ], $result->stateHistory);
         $this->assertSame('No retrieved chunks.', $result->error);
+        $this->assertCount(0, $this->store->drafts);
     }
 
     public function test_orchestrator_drafts_response_and_routes_to_pending_approval_with_provider_transparency(): void
@@ -94,9 +101,10 @@ class WorkflowOrchestratorTest extends TestCase
             modelName: 'openai/gpt-oss-120b',
         );
 
-        $result = $orchestrator->run(1, 'What is required for a building permit?');
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
 
         $this->assertNull($result->error);
+        $this->assertSame(99, $result->runId);
         $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
         $this->assertSame([
             WorkflowState::Received,
@@ -108,6 +116,23 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertSame('groq', $result->provider);
         $this->assertSame('openai/gpt-oss-120b', $result->model);
         $this->assertStringContainsString('[1]', $result->responseText);
+
+        // Persistence goes through the store only.
+        $this->assertSame(
+            [
+                [99, WorkflowState::Received, WorkflowState::EligibilityCheck],
+                [99, WorkflowState::EligibilityCheck, WorkflowState::ProcedureResolution],
+                [99, WorkflowState::ProcedureResolution, WorkflowState::ResponseDrafting],
+                [99, WorkflowState::ResponseDrafting, WorkflowState::PendingApproval],
+            ],
+            $this->store->transitions,
+        );
+        $this->assertSame(
+            ['eligibility_identifier', 'procedure_resolver', 'response_drafter'],
+            array_column($this->store->steps, 2),
+        );
+        $this->assertCount(1, $this->store->drafts);
+        $this->assertSame('A building permit requires a valid national ID and site plan [1].', $this->store->drafts[0][1]);
     }
 
     /**
@@ -237,8 +262,53 @@ class WorkflowOrchestratorTest extends TestCase
             $providerName,
         );
 
+        $this->store = new class implements WorkflowRunStore
+        {
+            public array $transitions = [];
+
+            public array $steps = [];
+
+            public array $drafts = [];
+
+            public array $fallbacks = [];
+
+            public function recordTransition(
+                int $runId,
+                WorkflowState $from,
+                WorkflowState $to,
+                array $input = [],
+                array $output = [],
+            ): void {
+                $this->transitions[] = [$runId, $from, $to];
+            }
+
+            public function appendStep(
+                int $runId,
+                string $stepType,
+                string $name,
+                array $input = [],
+                array $output = [],
+                string $status = 'completed',
+                ?string $errorMessage = null,
+                ?int $durationMs = null,
+            ): void {
+                $this->steps[] = [$runId, $stepType, $name];
+            }
+
+            public function saveDraft(int $runId, string $draft): void
+            {
+                $this->drafts[] = [$runId, $draft];
+            }
+
+            public function setFallback(int $runId, string $reason, array $context = []): void
+            {
+                $this->fallbacks[] = [$runId, $reason];
+            }
+        };
+
         return new WorkflowOrchestrator(
             stateMachine: new WorkflowStateMachine,
+            store: $this->store,
             eligibilityAgent: new EligibilityIdentifierAgent,
             procedureAgent: $procedure,
             drafterAgent: new ResponseDrafterAgent($llmManager, $modelName),
