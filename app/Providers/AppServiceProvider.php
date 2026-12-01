@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Answer\GenerateAnswer;
 use App\Application\Copilot\Contracts\CaseRepository;
@@ -120,6 +121,7 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(LlmProviderManager::class),
                 new EvidenceAssessor,
                 (string) $app['config']['ai.default_model'],
+                $app->make(CitationValidator::class),
             );
         });
     }

@@ -17,6 +17,7 @@ use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Embedding\EmbeddingResult;
 use App\Domain\Copilot\Llm\LlmCapability;
 use App\Domain\Copilot\Llm\LlmProvider;
+use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
 use App\Domain\Copilot\Llm\TokenUsage;
@@ -202,13 +203,13 @@ class WorkflowOrchestratorTest extends TestCase
 
         $result = $orchestrator->run(99, 1, 'What are the fees for a building permit?');
 
-        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
         $this->assertSame(99, $result->runId);
         $this->assertSame([
             WorkflowState::Received,
             WorkflowState::EligibilityCheck,
             WorkflowState::ProcedureResolution,
-            WorkflowState::Failed,
+            WorkflowState::Cancelled,
         ], $result->stateHistory);
         $this->assertSame('No retrieved chunks.', $result->error);
         $this->assertCount(0, $this->store->drafts);
@@ -273,11 +274,197 @@ class WorkflowOrchestratorTest extends TestCase
     /**
      * @param  array<int, array<string, mixed>>  $chunks
      */
+    public function test_orchestrator_safe_refusal_transitions_to_cancelled(): void
+    {
+        $orchestrator = $this->makeOrchestrator(chunks: [], llmText: 'unused');
+
+        $result = $orchestrator->run(99, 1, 'What are the fees for a building permit?');
+
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertCount(0, $this->store->drafts);
+
+        $safeRefusalSteps = array_filter($this->store->steps, static function (array $step): bool {
+            return isset($step[3]['outcome']) && $step[3]['outcome'] === 'safe_refusal';
+        });
+
+        $this->assertNotEmpty($safeRefusalSteps);
+
+        $step = array_values($safeRefusalSteps)[0];
+        $this->assertSame('safe_refusal', $step[3]['outcome']);
+        $this->assertArrayHasKey('reason', $step[3]);
+        $this->assertArrayHasKey('citations', $step[3]);
+    }
+
+    public function test_orchestrator_plain_rag_fallback_on_provider_failure(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+            llmThrowsAlways: true,
+            llmRetryable: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
+
+        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertTrue($result->isFallback);
+        $this->assertNotEmpty($result->evidence);
+        $this->assertStringContainsString('did not complete', $result->responseText);
+        $this->assertCount(1, $this->store->fallbacks);
+    }
+
+    public function test_orchestrator_no_fallback_when_no_usable_chunks(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [],
+            llmText: 'unused',
+            llmThrowsAlways: true,
+            llmRetryable: false,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What are the fees for a building permit?');
+
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertCount(0, $this->store->fallbacks);
+    }
+
+    public function test_orchestrator_provider_failover_normal_workflow(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'A building permit requires a valid national ID and site plan [1].',
+            llmThrowsAlways: false,
+            llmThrowCount: 1,
+            llmRetryable: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
+
+        $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
+        $this->assertFalse($result->isFallback);
+    }
+
+    public function test_orchestrator_no_valid_citations_no_fallback(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'A building permit requires a valid national ID and site plan with no citation.',
+            llmThrowsAlways: false,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
+
+        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertCount(0, $this->store->fallbacks);
+    }
+
+    public function test_orchestrator_fallback_persistence_failure(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+            llmThrowsAlways: true,
+            llmRetryable: true,
+            storeThrowsOnSetFallback: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
+
+        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertStringContainsString('fallback persistence failed', $result->error);
+    }
+
+    public function test_orchestrator_normal_workflow_is_fallback_false(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'A building permit requires a valid national ID and site plan [1].',
+        );
+
+        $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
+
+        $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
+        $this->assertFalse($result->isFallback);
+    }
+
     private function makeOrchestrator(
         array $chunks,
         string $llmText,
         string $providerName = 'groq',
         string $modelName = 'test-model',
+        bool $llmThrowsAlways = false,
+        int $llmThrowCount = 0,
+        bool $llmRetryable = true,
+        bool $storeThrowsOnSetFallback = false,
     ): WorkflowOrchestrator {
         $embeddings = new class implements EmbeddingProvider
         {
@@ -350,12 +537,17 @@ class WorkflowOrchestratorTest extends TestCase
             new GetServiceRequirementsTool(new EvidenceAssessor),
         );
 
-        $provider = new class($llmText, $providerName, $modelName) implements LlmProvider
+        $provider = new class($llmText, $providerName, $modelName, $llmThrowsAlways, $llmThrowCount, $llmRetryable) implements LlmProvider
         {
+            private int $calls = 0;
+
             public function __construct(
                 private string $text,
                 private string $providerName,
                 private string $modelName,
+                private bool $llmThrowsAlways,
+                private int $llmThrowCount,
+                private bool $llmRetryable,
             ) {}
 
             public function name(): string
@@ -375,6 +567,14 @@ class WorkflowOrchestratorTest extends TestCase
 
             public function generate(LlmRequest $request): LlmResponse
             {
+                if ($this->llmThrowsAlways || ($this->llmThrowCount > 0 && $this->calls < $this->llmThrowCount)) {
+                    $this->calls++;
+
+                    throw new LlmProviderException('groq', 'provider down', 503, $this->llmRetryable);
+                }
+
+                $this->calls++;
+
                 return new LlmResponse(
                     text: $this->text,
                     toolCalls: [],
@@ -410,6 +610,8 @@ class WorkflowOrchestratorTest extends TestCase
 
             public array $fallbacks = [];
 
+            public bool $throwOnSetFallback = false;
+
             public function recordTransition(
                 int $runId,
                 WorkflowState $from,
@@ -430,7 +632,7 @@ class WorkflowOrchestratorTest extends TestCase
                 ?string $errorMessage = null,
                 ?int $durationMs = null,
             ): void {
-                $this->steps[] = [$runId, $stepType, $name];
+                $this->steps[] = [$runId, $stepType, $name, $output];
             }
 
             public function saveDraft(int $runId, string $draft): void
@@ -440,9 +642,15 @@ class WorkflowOrchestratorTest extends TestCase
 
             public function setFallback(int $runId, string $reason, array $context = []): void
             {
+                if ($this->throwOnSetFallback) {
+                    throw new \RuntimeException('setFallback failed');
+                }
+
                 $this->fallbacks[] = [$runId, $reason];
             }
         };
+
+        $this->store->throwOnSetFallback = $storeThrowsOnSetFallback;
 
         return new WorkflowOrchestrator(
             stateMachine: new WorkflowStateMachine,

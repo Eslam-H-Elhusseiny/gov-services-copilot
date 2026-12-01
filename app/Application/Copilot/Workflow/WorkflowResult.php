@@ -25,5 +25,6 @@ final class WorkflowResult
         public readonly ?string $model = null,
         public readonly ?string $error = null,
         public readonly ?int $runId = null,
+        public readonly bool $isFallback = false,
     ) {}
 }

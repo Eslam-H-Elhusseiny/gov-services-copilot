@@ -6,8 +6,10 @@ use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
 use App\Application\Copilot\Agents\ProcedureResolverAgent;
 use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\AnswerStatus;
+use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Domain\Copilot\Llm\LlmProviderException;
+use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\WorkflowState;
 use App\Domain\Copilot\WorkflowStateMachine;
 use Throwable;
@@ -25,12 +27,15 @@ class WorkflowOrchestrator
         private EligibilityIdentifierAgent $eligibilityAgent,
         private ProcedureResolverAgent $procedureAgent,
         private ResponseDrafterAgent $drafterAgent,
+        private CitationValidator $citationValidator = new CitationValidator,
     ) {}
 
     public function run(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
     {
         $state = WorkflowState::Received;
         $history = [$state];
+
+        $resolution = null;
 
         try {
             // Step 1: Eligibility / Initial Information Check
@@ -75,7 +80,15 @@ class WorkflowOrchestrator
             }
 
             if ($resolution['status'] === AnswerStatus::Refused) {
-                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
+                $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+                $citations = $this->citations($resolution['chunks']);
+
+                $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
+                    'outcome' => 'safe_refusal',
+                    'reason' => $resolution['reason'],
+                    'citations' => $citations,
+                ]);
 
                 return new WorkflowResult(
                     finalState: $state,
@@ -84,6 +97,7 @@ class WorkflowOrchestrator
                     evidence: $resolution['chunks'],
                     error: $resolution['reason'],
                     runId: $runId,
+                    isFallback: false,
                 );
             }
 
@@ -111,6 +125,23 @@ class WorkflowOrchestrator
                 );
             }
 
+            $citation = $this->citationValidator->analyze($llmResponse->text, $resolution['chunks']);
+
+            if ($citation['valid_ids'] === []) {
+                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: 'I could not produce a grounded response with valid citations.',
+                    evidence: $resolution['chunks'],
+                    provider: $llmResponse->provider,
+                    model: $llmResponse->model,
+                    error: 'No valid citations in draft.',
+                    runId: $runId,
+                );
+            }
+
             $this->store->saveDraft($runId, $llmResponse->text);
 
             // Step 4: Route to Officer Approval
@@ -126,6 +157,39 @@ class WorkflowOrchestrator
                 runId: $runId,
             );
         } catch (LlmProviderException $e) {
+            $chunks = $resolution['chunks'] ?? [];
+
+            if ($chunks !== []) {
+                // Plain RAG fallback: retrieval succeeded, drafting/provider failed.
+                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
+
+                try {
+                    $this->store->setFallback($runId, $e->getMessage(), [
+                        'citations' => $this->citations($chunks),
+                    ]);
+                } catch (Throwable $persistenceException) {
+                    return new WorkflowResult(
+                        finalState: $state,
+                        stateHistory: $history,
+                        responseText: 'Workflow execution failed due to an unexpected error.',
+                        error: $e->getMessage().' (fallback persistence failed: '.$persistenceException->getMessage().')',
+                        runId: $runId,
+                        isFallback: false,
+                    );
+                }
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: 'The multi-agent workflow did not complete. Showing retrieved regulatory information only.',
+                    evidence: $chunks,
+                    provider: $e->provider,
+                    error: $e->getMessage(),
+                    runId: $runId,
+                    isFallback: true,
+                );
+            }
+
             $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
 
             return new WorkflowResult(
@@ -161,5 +225,28 @@ class WorkflowOrchestrator
         $history[] = $next;
 
         return $next;
+    }
+
+    /**
+     * @param  array<int, RetrievedChunk>  $chunks
+     * @return array<int, array<string, mixed>>
+     */
+    private function citations(array $chunks): array
+    {
+        $result = [];
+
+        foreach (array_values($chunks) as $index => $chunk) {
+            $result[] = [
+                'n' => $index + 1,
+                'document_id' => $chunk->documentId,
+                'document_version_id' => $chunk->documentVersionId,
+                'filename' => $chunk->filename,
+                'page_number' => $chunk->pageNumber,
+                'section' => $chunk->section,
+                'clause' => $chunk->clause,
+            ];
+        }
+
+        return $result;
     }
 }
