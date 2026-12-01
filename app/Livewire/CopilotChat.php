@@ -103,7 +103,7 @@ class CopilotChat extends Component
         }
 
         return $this->baseCasesQuery()
-            ->with(['messages', 'workflowRuns.approvals.officer', 'workflowRuns.latestApproval'])
+            ->with(['messages', 'workflowRuns.approvals.officer', 'workflowRuns.latestApproval', 'workflowRuns.steps'])
             ->find($this->activeCaseId);
     }
 

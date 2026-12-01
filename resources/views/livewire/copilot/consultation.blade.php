@@ -401,6 +401,8 @@
                                         @else
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">{{ $latestRun->current_state }}</div>
                                         @endif
+
+                                        @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
                                     </div>
                                 </div>
                             @else

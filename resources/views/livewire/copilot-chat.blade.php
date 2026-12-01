@@ -202,7 +202,7 @@
                     >
                         <div class="min-w-0 flex-1 pr-2">
                             <div class="flex items-center gap-1.5">
-                                @if ($c->status === 'approved')
+                                @if (in_array($c->status, ['approved', 'completed'], true))
                                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0"></span>
                                 @elseif ($c->status === 'rejected')
                                     <span class="w-1.5 h-1.5 rounded-full bg-rose-500 flex-shrink-0"></span>
