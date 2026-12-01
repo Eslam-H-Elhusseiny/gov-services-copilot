@@ -1,0 +1,247 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
+use App\Application\Copilot\Agents\ProcedureResolverAgent;
+use App\Application\Copilot\Agents\ResponseDrafterAgent;
+use App\Application\Copilot\Answer\EvidenceAssessor;
+use App\Application\Copilot\Document\Contracts\DocumentRepository;
+use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Application\Copilot\Retrieval\RetrieveKnowledge;
+use App\Application\Copilot\Workflow\WorkflowOrchestrator;
+use App\Domain\Copilot\Embedding\EmbeddingProvider;
+use App\Domain\Copilot\Embedding\EmbeddingResult;
+use App\Domain\Copilot\Llm\LlmCapability;
+use App\Domain\Copilot\Llm\LlmProvider;
+use App\Domain\Copilot\Llm\LlmRequest;
+use App\Domain\Copilot\Llm\LlmResponse;
+use App\Domain\Copilot\Llm\TokenUsage;
+use App\Domain\Copilot\Retrieval\KeywordSearch;
+use App\Domain\Copilot\Retrieval\RrfFuser;
+use App\Domain\Copilot\Vector\VectorIndex;
+use App\Domain\Copilot\Vector\VectorPoint;
+use App\Domain\Copilot\Vector\VectorSearchResult;
+use App\Domain\Copilot\WorkflowState;
+use App\Domain\Copilot\WorkflowStateMachine;
+use InvalidArgumentException;
+use PHPUnit\Framework\TestCase;
+
+class WorkflowOrchestratorTest extends TestCase
+{
+    public function test_state_machine_allows_valid_transitions_and_blocks_invalid_ones(): void
+    {
+        $sm = new WorkflowStateMachine;
+
+        $this->assertTrue($sm->canTransition(WorkflowState::Received, WorkflowState::EligibilityCheck));
+        $this->assertTrue($sm->canTransition(WorkflowState::ResponseDrafting, WorkflowState::PendingApproval));
+        $this->assertFalse($sm->canTransition(WorkflowState::Received, WorkflowState::Completed));
+
+        $this->expectException(InvalidArgumentException::class);
+        $sm->transition(WorkflowState::Received, WorkflowState::Completed);
+    }
+
+    public function test_orchestrator_returns_needs_information_when_question_is_too_short(): void
+    {
+        $orchestrator = $this->makeOrchestrator(chunks: [], llmText: 'unused');
+
+        $result = $orchestrator->run(1, 'hi');
+
+        $this->assertSame(WorkflowState::NeedsInformation, $result->finalState);
+        $this->assertSame([
+            WorkflowState::Received,
+            WorkflowState::EligibilityCheck,
+            WorkflowState::NeedsInformation,
+        ], $result->stateHistory);
+        $this->assertNotEmpty($result->missingInformation);
+    }
+
+    public function test_orchestrator_refuses_when_evidence_is_insufficient(): void
+    {
+        $orchestrator = $this->makeOrchestrator(chunks: [], llmText: 'unused');
+
+        $result = $orchestrator->run(1, 'What are the fees for a building permit?');
+
+        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertSame([
+            WorkflowState::Received,
+            WorkflowState::EligibilityCheck,
+            WorkflowState::ProcedureResolution,
+            WorkflowState::Failed,
+        ], $result->stateHistory);
+        $this->assertSame('No retrieved chunks.', $result->error);
+    }
+
+    public function test_orchestrator_drafts_response_and_routes_to_pending_approval_with_provider_transparency(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A building permit requires a valid national ID and site plan.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-BLD-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '2.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'A building permit requires a valid national ID and site plan [1].',
+            providerName: 'groq',
+            modelName: 'openai/gpt-oss-120b',
+        );
+
+        $result = $orchestrator->run(1, 'What is required for a building permit?');
+
+        $this->assertNull($result->error);
+        $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
+        $this->assertSame([
+            WorkflowState::Received,
+            WorkflowState::EligibilityCheck,
+            WorkflowState::ProcedureResolution,
+            WorkflowState::ResponseDrafting,
+            WorkflowState::PendingApproval,
+        ], $result->stateHistory);
+        $this->assertSame('groq', $result->provider);
+        $this->assertSame('openai/gpt-oss-120b', $result->model);
+        $this->assertStringContainsString('[1]', $result->responseText);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $chunks
+     */
+    private function makeOrchestrator(
+        array $chunks,
+        string $llmText,
+        string $providerName = 'groq',
+        string $modelName = 'test-model',
+    ): WorkflowOrchestrator {
+        $embeddings = new class implements EmbeddingProvider
+        {
+            public function name(): string
+            {
+                return 'test';
+            }
+
+            public function embed(string $text): EmbeddingResult
+            {
+                return new EmbeddingResult('test', 'test-embed', 2, [0.1, 0.2], null);
+            }
+
+            public function embedBatch(array $texts): array
+            {
+                return [];
+            }
+
+            public function model(): string
+            {
+                return 'test-embed';
+            }
+
+            public function dimensions(): int
+            {
+                return 2;
+            }
+        };
+
+        $vectors = new class($chunks) implements VectorIndex
+        {
+            public function __construct(private array $chunks) {}
+
+            public function ensureCollection(): void {}
+
+            public function upsert(VectorPoint $point): void {}
+
+            public function search(array $vector, int $limit = 5, array $filter = []): array
+            {
+                return array_map(
+                    static fn (array $c) => new VectorSearchResult($c['id'], 0.9, []),
+                    $this->chunks,
+                );
+            }
+
+            public function deleteByFilter(array $filter): void {}
+
+            public function delete(int|string $id): void {}
+
+            public function isReady(): bool
+            {
+                return true;
+            }
+        };
+
+        $keyword = new class implements KeywordSearch
+        {
+            public function search(string $query, int $limit = 5): array
+            {
+                return [];
+            }
+        };
+
+        $docs = $this->createMock(DocumentRepository::class);
+        $docs->method('findChunksByIds')->willReturn($chunks);
+
+        $retrieve = new RetrieveKnowledge($embeddings, $vectors, $keyword, new RrfFuser, $docs);
+        $procedure = new ProcedureResolverAgent($retrieve, new EvidenceAssessor);
+
+        $provider = new class($llmText, $providerName, $modelName) implements LlmProvider
+        {
+            public function __construct(
+                private string $text,
+                private string $providerName,
+                private string $modelName,
+            ) {}
+
+            public function name(): string
+            {
+                return $this->providerName;
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return $capability === LlmCapability::TextGeneration;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse(
+                    text: $this->text,
+                    toolCalls: [],
+                    finishReason: 'stop',
+                    usage: new TokenUsage(10, 10, 20),
+                    provider: $this->providerName,
+                    model: $this->modelName,
+                    durationMs: 50,
+                );
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $llmManager = new LlmProviderManager(
+            [$provider],
+            $providerName,
+            $providerName,
+        );
+
+        return new WorkflowOrchestrator(
+            stateMachine: new WorkflowStateMachine,
+            eligibilityAgent: new EligibilityIdentifierAgent,
+            procedureAgent: $procedure,
+            drafterAgent: new ResponseDrafterAgent($llmManager, $modelName),
+        );
+    }
+}
