@@ -352,13 +352,60 @@
                                 <x-alert type="warning">The retrieved evidence is insufficient for this query.</x-alert>
                             @endif
 
-                            <!-- Static assistant placeholder (no AI answer) -->
-                            <div class="flex items-start gap-2">
-                                <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
-                                <div class="p-3 rounded-2xl rounded-tl-md border text-xs" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
-                                    AI response will be available after Agents implementation.
+                            <!-- Persisted workflow result -->
+                            @php
+                                $latestRun = $this->activeCase->workflowRuns->first();
+                                $safeRefusalStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['outcome'] ?? null) === 'safe_refusal');
+                                $fallbackStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['is_fallback'] ?? false) === true);
+                            @endphp
+                            @if ($latestRun)
+                                <div class="flex items-start gap-2">
+                                    <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
+                                    <div class="flex-1 min-w-0 p-3 rounded-2xl rounded-tl-md border text-xs space-y-2" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        @if ($latestRun->current_state === 'PENDING_APPROVAL')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Pending Officer Approval</div>
+                                            <div class="whitespace-pre-wrap">{{ $latestRun->draft_response }}</div>
+                                        @elseif ($latestRun->current_state === 'NEEDS_INFORMATION')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Additional Information Required</div>
+                                            @php
+                                                $missingStep = $latestRun->steps->first(fn ($s) => is_array($s->output) && isset($s->output['missing']));
+                                                $missingItems = is_array($missingStep?->output['missing'] ?? null) ? $missingStep->output['missing'] : [];
+                                                $reasonStep = $latestRun->steps->last(fn ($s) => is_array($s->output) && isset($s->output['reason']));
+                                            @endphp
+                                            @if (! empty($missingItems))
+                                                <ul class="list-disc pl-4 space-y-1">
+                                                    @foreach ($missingItems as $item)
+                                                        <li>{{ $item }}</li>
+                                                    @endforeach
+                                                </ul>
+                                            @elseif ($reasonStep)
+                                                <div>{{ $reasonStep->output['reason'] }}</div>
+                                            @endif
+                                        @elseif ($latestRun->current_state === 'CANCELLED' && $safeRefusalStep)
+                                            <div class="font-semibold text-rose-700 dark:text-rose-400">Safe Refusal</div>
+                                            <div>Insufficient or conflicting regulatory evidence; no generated response available.</div>
+                                        @elseif ($latestRun->current_state === 'CANCELLED')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Cancelled</div>
+                                        @elseif ($latestRun->current_state === 'FAILED' && $fallbackStep)
+                                            <div class="font-semibold text-amber-700 dark:text-amber-400">Workflow did not complete. Showing retrieved regulatory information only.</div>
+                                            @foreach (($fallbackStep->output['citations'] ?? []) as $citation)
+                                                <div class="text-[11px]">{{ $citation['filename'] ?? '' }} @if(!empty($citation['clause']))· {{ $citation['clause'] }}@endif</div>
+                                            @endforeach
+                                        @elseif ($latestRun->current_state === 'FAILED')
+                                            <div class="font-semibold text-rose-700 dark:text-rose-400">Workflow execution failed. Please try again.</div>
+                                        @else
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">{{ $latestRun->current_state }}</div>
+                                        @endif
+                                    </div>
                                 </div>
-                            </div>
+                            @else
+                                <div class="flex items-start gap-2">
+                                    <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
+                                    <div class="p-3 rounded-2xl rounded-tl-md border text-xs" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        AI response will be available after Agents implementation.
+                                    </div>
+                                </div>
+                            @endif
                         @endif
                     </div>
                 </div>

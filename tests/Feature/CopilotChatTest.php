@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Application\Copilot\Contracts\CaseRepository;
+use App\Application\Copilot\Workflow\RunWorkflow;
+use App\Application\Copilot\Workflow\WorkflowResult;
 use App\Domain\Copilot\WorkflowState;
+use App\Models\Approval;
 use App\Models\ServiceCase;
 use App\Models\User;
 use App\Models\UserBudget;
@@ -73,6 +76,20 @@ class CopilotChatTest extends TestCase
     public function test_officer_can_create_consultation_producing_received_run_without_draft(): void
     {
         $user = $this->officer();
+
+        $fake = new class
+        {
+            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
+                    responseText: 'draft',
+                    runId: 1,
+                );
+            }
+        };
+        $this->app->instance(RunWorkflow::class, $fake);
 
         Livewire::actingAs($user)
             ->test('copilot-chat')

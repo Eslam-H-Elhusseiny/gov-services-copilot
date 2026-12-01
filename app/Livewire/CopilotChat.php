@@ -8,6 +8,7 @@ use App\Application\Copilot\Document\ArchiveDocument;
 use App\Application\Copilot\RejectResponse;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Application\Copilot\SubmitConsultation;
+use App\Application\Copilot\Workflow\RunWorkflow;
 use App\Jobs\ProcessDocumentJob;
 use App\Models\AuditLog;
 use App\Models\Document;
@@ -25,6 +26,10 @@ use RuntimeException;
 class CopilotChat extends Component
 {
     public ?int $activeCaseId = null;
+
+    public ?int $lastWorkflowRunId = null;
+
+    public bool $isSubmitting = false;
 
     public string $situationInput = '';
 
@@ -201,11 +206,45 @@ class CopilotChat extends Component
             return;
         }
 
-        $caseId = $submit->handle(Auth::id(), $data['situationInput'], $this->selectedModel);
+        if ($this->isSubmitting) {
+            return;
+        }
 
-        $this->activeCaseId = $caseId;
-        $this->situationInput = '';
-        $this->dispatch('toast', type: 'info', message: 'Consultation created. Awaiting AI response generation.');
+        $this->isSubmitting = true;
+
+        try {
+            $caseId = $submit->handle(Auth::id(), $data['situationInput'], $this->selectedModel);
+
+            $run = WorkflowRun::where('case_id', $caseId)->latest('id')->first();
+
+            if ($run === null) {
+                throw new RuntimeException('Workflow run not found.');
+            }
+
+            $result = app(RunWorkflow::class)->handle($run->id, Auth::id(), $data['situationInput'], $this->selectedModel);
+
+            $this->activeCaseId = $caseId;
+            $this->lastWorkflowRunId = $run->id;
+            $this->situationInput = '';
+
+            $message = match ($result->finalState->value) {
+                'PENDING_APPROVAL' => 'Workflow completed. Response is pending officer approval.',
+                'NEEDS_INFORMATION' => 'Additional information is required to complete the analysis.',
+                'CANCELLED' => 'Workflow ended without a generated response.',
+                'FAILED' => $result->isFallback
+                    ? 'Workflow did not complete. Retrieved regulatory information is shown.'
+                    : 'Workflow execution failed. Please try again.',
+                default => 'Consultation created.',
+            };
+
+            $this->dispatch('toast', type: 'info', message: $message);
+        } catch (AuthorizationException) {
+            $this->dispatch('toast', type: 'error', message: 'You are not authorized to create consultations.');
+        } catch (RuntimeException $e) {
+            $this->dispatch('toast', type: 'error', message: 'Consultation could not be processed. Please try again.');
+        } finally {
+            $this->isSubmitting = false;
+        }
     }
 
     public function approveResponse(int $runId, ApproveResponse $approve): void
