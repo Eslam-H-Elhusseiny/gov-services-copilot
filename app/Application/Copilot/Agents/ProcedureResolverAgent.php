@@ -5,6 +5,7 @@ namespace App\Application\Copilot\Agents;
 use App\Application\Copilot\Answer\AnswerStatus;
 use App\Application\Copilot\Tools\GetServiceRequirementsTool;
 use App\Application\Copilot\Tools\SearchRegulationsTool;
+use App\Domain\Copilot\Retrieval\RetrievalOutcome;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 
 /**
@@ -25,10 +26,12 @@ final class ProcedureResolverAgent
      *     chunks: array<int, RetrievedChunk>
      * }
      */
-    public function resolve(int $userId, string $question, int $limit = 5): array
+    public function resolve(int $userId, string $question, int $limit = 5, ?RetrievalOutcome $outcome = null): array
     {
-        $search = $this->search->execute($userId, ['query' => $question, 'limit' => $limit]);
-        $outcome = $search['outcome'];
+        if ($outcome === null) {
+            $search = $this->search->execute($userId, ['query' => $question, 'limit' => $limit]);
+            $outcome = $search['outcome'];
+        }
 
         $requirements = $this->requirements->execute($userId, [
             'outcome' => $outcome,

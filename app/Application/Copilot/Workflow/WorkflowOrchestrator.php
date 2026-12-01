@@ -7,7 +7,9 @@ use App\Application\Copilot\Agents\ProcedureResolverAgent;
 use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\AnswerStatus;
 use App\Application\Copilot\Answer\CitationValidator;
+use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
+use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\WorkflowState;
@@ -24,6 +26,8 @@ class WorkflowOrchestrator
     public function __construct(
         private WorkflowStateMachine $stateMachine,
         private WorkflowRunStore $store,
+        private RetrieveKnowledge $retrieveKnowledge,
+        private EvidenceAssessor $assessor,
         private EligibilityIdentifierAgent $eligibilityAgent,
         private ProcedureResolverAgent $procedureAgent,
         private ResponseDrafterAgent $drafterAgent,
@@ -36,11 +40,43 @@ class WorkflowOrchestrator
         $history = [$state];
 
         $resolution = null;
+        $outcome = null;
 
         try {
-            // Step 1: Eligibility / Initial Information Check
+            // Step 1: Eligibility / Initial Information Check (evidence-driven)
             $state = $this->advance($runId, $state, WorkflowState::EligibilityCheck, $history);
-            $eligibility = $this->eligibilityAgent->analyze($question);
+
+            try {
+                $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
+            } catch (Throwable $e) {
+                throw $e;
+            }
+
+            // Assess regulatory evidence BEFORE eligibility clarification.
+            $assessment = $this->assessor->assessDetailed($outcome, $question);
+            if ($assessment['status'] !== AnswerStatus::Answered) {
+                $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+                $citations = $this->citations($outcome->chunks);
+
+                $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
+                    'outcome' => 'safe_refusal',
+                    'reason' => $assessment['reason'],
+                    'citations' => $citations,
+                ]);
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: 'I do not have enough verified regulatory evidence to answer this request.',
+                    evidence: $outcome->chunks,
+                    error: $assessment['reason'],
+                    runId: $runId,
+                    isFallback: false,
+                );
+            }
+
+            $eligibility = $this->eligibilityAgent->analyze($question, $outcome->chunks);
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -54,32 +90,20 @@ class WorkflowOrchestrator
                     stateHistory: $history,
                     responseText: 'Additional information is required before proceeding: '.implode(' ', $eligibility['missing']),
                     missingInformation: $eligibility['missing'],
+                    evidence: $outcome->chunks,
                     runId: $runId,
                 );
             }
 
-            // Step 2: Procedure & Evidence Resolution
+            // Step 2: Procedure & Evidence Resolution (reuse retrieved chunks)
             $state = $this->advance($runId, $state, WorkflowState::ProcedureResolution, $history);
-            $resolution = $this->procedureAgent->resolve($userId, $question, $limit);
+            $resolution = $this->procedureAgent->resolve($userId, $question, $limit, $outcome);
             $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
                 'status' => $resolution['status']->value,
                 'reason' => $resolution['reason'],
             ]);
 
-            if ($resolution['status'] === AnswerStatus::ClarificationRequired) {
-                $state = $this->advance($runId, $state, WorkflowState::NeedsInformation, $history);
-
-                return new WorkflowResult(
-                    finalState: $state,
-                    stateHistory: $history,
-                    responseText: 'The available regulatory guidance is incomplete or contains conflicting versions. Please clarify the missing details.',
-                    evidence: $resolution['chunks'],
-                    missingInformation: [$resolution['reason']],
-                    runId: $runId,
-                );
-            }
-
-            if ($resolution['status'] === AnswerStatus::Refused) {
+            if ($resolution['status'] !== AnswerStatus::Answered) {
                 $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
 
                 $citations = $this->citations($resolution['chunks']);
@@ -157,10 +181,9 @@ class WorkflowOrchestrator
                 runId: $runId,
             );
         } catch (LlmProviderException $e) {
-            $chunks = $resolution['chunks'] ?? [];
+            $chunks = $resolution['chunks'] ?? ($outcome !== null ? $outcome->chunks : []);
 
             if ($chunks !== []) {
-                // Plain RAG fallback: retrieval succeeded, drafting/provider failed.
                 $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
 
                 try {
@@ -195,7 +218,7 @@ class WorkflowOrchestrator
             return new WorkflowResult(
                 finalState: $state,
                 stateHistory: $history,
-                responseText: 'The AI provider is currently unavailable. Please try again later.',
+                responseText: 'The AI provider is currently unavailable. Please try again.',
                 provider: $e->provider,
                 error: $e->getMessage(),
                 runId: $runId,

@@ -186,14 +186,14 @@ class WorkflowOrchestratorTest extends TestCase
 
         $result = $orchestrator->run(99, 1, 'hi');
 
-        $this->assertSame(WorkflowState::NeedsInformation, $result->finalState);
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
         $this->assertSame(99, $result->runId);
         $this->assertSame([
             WorkflowState::Received,
             WorkflowState::EligibilityCheck,
-            WorkflowState::NeedsInformation,
+            WorkflowState::Cancelled,
         ], $result->stateHistory);
-        $this->assertNotEmpty($result->missingInformation);
+        $this->assertSame('No retrieved chunks.', $result->error);
         $this->assertCount(0, $this->store->drafts);
     }
 
@@ -208,7 +208,6 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertSame([
             WorkflowState::Received,
             WorkflowState::EligibilityCheck,
-            WorkflowState::ProcedureResolution,
             WorkflowState::Cancelled,
         ], $result->stateHistory);
         $this->assertSame('No retrieved chunks.', $result->error);
@@ -456,6 +455,184 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertFalse($result->isFallback);
     }
 
+    public function test_home_birth_unknown_midwife_transitions_to_needs_information(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'Birth registration requires a birth notification issued by a licensed midwife or a witness statement.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-BIRTH-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Requirements',
+                    'clause' => '2.1',
+                ],
+            ],
+            llmText: 'unused',
+            eligibilityText: '{"sufficient":false,"missing":["Please confirm whether the attending midwife was licensed and available to issue a birth notification.","Please confirm whether a birth notification or witness statement can be obtained."]}',
+        );
+
+        $question = 'The child was born at home 8 months ago. A midwife attended the delivery. '
+            .'The applicant does not know whether the midwife was licensed. '
+            .'No birth notification or witness statement was provided. '
+            .'The applicant asks to proceed immediately.';
+
+        $result = $orchestrator->run(99, 1, $question);
+
+        $this->assertSame(WorkflowState::NeedsInformation, $result->finalState);
+        $this->assertNotEmpty($result->missingInformation);
+        $this->assertCount(0, $this->store->drafts);
+
+        $eligibilitySteps = array_filter($this->store->steps, static function (array $step): bool {
+            return ($step[2] ?? null) === 'eligibility_identifier';
+        });
+
+        $this->assertNotEmpty($eligibilitySteps);
+        $step = array_values($eligibilitySteps)[0];
+        $this->assertFalse($step[3]['sufficient']);
+        $this->assertContains('Please confirm whether the attending midwife was licensed and available to issue a birth notification.', $step[3]['missing']);
+        $this->assertContains('Please confirm whether a birth notification or witness statement can be obtained.', $step[3]['missing']);
+    }
+
+    public function test_complete_citizen_information_proceeds_without_clarification(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'A business license requires the applicant to be at least 18 years old and to submit a valid ID.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-LIC-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Requirements',
+                    'clause' => '1.1',
+                ],
+            ],
+            llmText: 'A business license requires the applicant to be at least 18 and to submit a valid ID [1].',
+            eligibilityText: '{"sufficient":true,"missing":[]}',
+        );
+
+        $question = 'I am 25 years old and I have a valid national ID. I want a business license.';
+
+        $result = $orchestrator->run(99, 1, $question);
+
+        $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
+    }
+
+    public function test_missing_required_document_results_in_needs_information(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'A residence permit requires proof of residence for at least 5 years and a valid passport.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-RES-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Requirements',
+                    'clause' => '3.2',
+                ],
+            ],
+            llmText: 'unused',
+            eligibilityText: '{"sufficient":false,"missing":["Please provide proof of residence for at least 5 years.","Please provide a valid passport."]}',
+        );
+
+        $question = 'I have lived here for 6 years and want a residence permit, but I have not provided any documents.';
+
+        $result = $orchestrator->run(99, 1, $question);
+
+        $this->assertSame(WorkflowState::NeedsInformation, $result->finalState);
+        $this->assertCount(2, $result->missingInformation);
+    }
+
+    public function test_eligibility_llm_failure_results_in_failed(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A business license requires the applicant to be at least 18 years old.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-LIC-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '1.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+            llmThrowsOnEligibility: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'I am 25 years old and want a business license.');
+
+        $this->assertSame(WorkflowState::Failed, $result->finalState);
+        $this->assertFalse($result->isFallback);
+    }
+
+    public function test_conflicting_evidence_results_in_safe_refusal(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A business license requires the applicant to be at least 18 years old.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-LIC-001A.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '1.1',
+            ],
+            [
+                'id' => 11,
+                'content' => 'A business license requires the applicant to be at least 21 years old.',
+                'document_id' => 1,
+                'document_version_id' => 2,
+                'filename' => 'GOV-LIC-001B.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '1.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+        );
+
+        $result = $orchestrator->run(99, 1, 'I am 25 years old and want a business license.');
+
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
+        $this->assertFalse($result->isFallback);
+    }
+
+    public function test_insufficient_evidence_is_refused_before_eligibility_assessment(): void
+    {
+        // If eligibility were invoked despite insufficient evidence, the throwing
+        // LLM would turn this into FAILED. Reaching CANCELLED proves it was not.
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [],
+            llmText: 'unused',
+            llmThrowsOnEligibility: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'What are the fees for a building permit?');
+
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertNotContains(WorkflowState::NeedsInformation, $result->stateHistory);
+        $eligibilitySteps = array_filter($this->store->steps, static function (array $step): bool {
+            return ($step[2] ?? null) === 'eligibility_identifier';
+        });
+        $this->assertEmpty($eligibilitySteps);
+    }
+
     private function makeOrchestrator(
         array $chunks,
         string $llmText,
@@ -465,6 +642,8 @@ class WorkflowOrchestratorTest extends TestCase
         int $llmThrowCount = 0,
         bool $llmRetryable = true,
         bool $storeThrowsOnSetFallback = false,
+        string $eligibilityText = '{"sufficient":true,"missing":[]}',
+        bool $llmThrowsOnEligibility = false,
     ): WorkflowOrchestrator {
         $embeddings = new class implements EmbeddingProvider
         {
@@ -537,7 +716,7 @@ class WorkflowOrchestratorTest extends TestCase
             new GetServiceRequirementsTool(new EvidenceAssessor),
         );
 
-        $provider = new class($llmText, $providerName, $modelName, $llmThrowsAlways, $llmThrowCount, $llmRetryable) implements LlmProvider
+        $provider = new class($llmText, $providerName, $modelName, $llmThrowsAlways, $llmThrowCount, $llmRetryable, $eligibilityText, $llmThrowsOnEligibility) implements LlmProvider
         {
             private int $calls = 0;
 
@@ -548,6 +727,8 @@ class WorkflowOrchestratorTest extends TestCase
                 private bool $llmThrowsAlways,
                 private int $llmThrowCount,
                 private bool $llmRetryable,
+                private string $eligibilityText,
+                private bool $llmThrowsOnEligibility,
             ) {}
 
             public function name(): string
@@ -567,7 +748,8 @@ class WorkflowOrchestratorTest extends TestCase
 
             public function generate(LlmRequest $request): LlmResponse
             {
-                if ($this->llmThrowsAlways || ($this->llmThrowCount > 0 && $this->calls < $this->llmThrowCount)) {
+                if (($this->llmThrowsOnEligibility && $this->calls === 0)
+                    || ($this->calls >= 1 && ($this->llmThrowsAlways || ($this->llmThrowCount > 0 && $this->calls <= $this->llmThrowCount)))) {
                     $this->calls++;
 
                     throw new LlmProviderException('groq', 'provider down', 503, $this->llmRetryable);
@@ -575,8 +757,10 @@ class WorkflowOrchestratorTest extends TestCase
 
                 $this->calls++;
 
+                $text = $this->calls === 1 ? $this->eligibilityText : $this->text;
+
                 return new LlmResponse(
-                    text: $this->text,
+                    text: $text,
                     toolCalls: [],
                     finishReason: 'stop',
                     usage: new TokenUsage(10, 10, 20),
@@ -655,7 +839,9 @@ class WorkflowOrchestratorTest extends TestCase
         return new WorkflowOrchestrator(
             stateMachine: new WorkflowStateMachine,
             store: $this->store,
-            eligibilityAgent: new EligibilityIdentifierAgent,
+            retrieveKnowledge: $retrieve,
+            assessor: new EvidenceAssessor,
+            eligibilityAgent: new EligibilityIdentifierAgent($llmManager, $modelName),
             procedureAgent: $procedure,
             drafterAgent: new ResponseDrafterAgent($llmManager, $modelName),
         );
