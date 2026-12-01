@@ -51,6 +51,11 @@ class WorkflowRun extends Model
         return $this->hasMany(Approval::class, 'workflow_run_id');
     }
 
+    public function steps(): HasMany
+    {
+        return $this->hasMany(WorkflowStep::class, 'workflow_run_id')->orderBy('created_at', 'asc')->orderBy('id', 'asc');
+    }
+
     public function latestApproval()
     {
         return $this->hasOne(Approval::class, 'workflow_run_id')->latestOfMany();
