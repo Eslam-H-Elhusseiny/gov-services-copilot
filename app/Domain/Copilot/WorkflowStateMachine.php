@@ -43,6 +43,7 @@ final class WorkflowStateMachine
         ],
         WorkflowState::PendingApproval->value => [
             WorkflowState::Approved,
+            WorkflowState::Completed,
             WorkflowState::Rejected,
             WorkflowState::Cancelled,
             WorkflowState::Failed,

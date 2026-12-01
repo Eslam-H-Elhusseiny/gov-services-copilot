@@ -120,13 +120,13 @@ class EloquentCaseRepository implements CaseRepository
             $finalResponse = $editedContent ?? $run->draft_response;
 
             $run->update([
-                'current_state' => WorkflowState::Approved->value,
+                'current_state' => WorkflowState::Completed->value,
                 'final_response' => $finalResponse,
                 'completed_at' => now(),
             ]);
 
             $run->serviceCase->update([
-                'status' => 'approved',
+                'status' => 'completed',
             ]);
 
             Approval::create([
@@ -151,6 +151,7 @@ class EloquentCaseRepository implements CaseRepository
                     'run_uuid' => $run->run_uuid,
                     'case_id' => $run->case_id,
                     'decision' => $isEdit ? 'edit_and_approve' : 'approve',
+                    'submitted' => true,
                 ],
                 'created_at' => now(),
             ]);

@@ -42,6 +42,7 @@ class WorkflowOrchestratorTest extends TestCase
 
         $this->assertTrue($sm->canTransition(WorkflowState::Received, WorkflowState::EligibilityCheck));
         $this->assertTrue($sm->canTransition(WorkflowState::ResponseDrafting, WorkflowState::PendingApproval));
+        $this->assertTrue($sm->canTransition(WorkflowState::PendingApproval, WorkflowState::Completed));
         $this->assertFalse($sm->canTransition(WorkflowState::Received, WorkflowState::Completed));
 
         $this->expectException(InvalidArgumentException::class);

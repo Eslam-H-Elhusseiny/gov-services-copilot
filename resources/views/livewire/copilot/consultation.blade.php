@@ -8,7 +8,9 @@
                                     <div class="flex items-center gap-2 mb-1">
                                         <span class="text-xs font-mono text-gray-400 dark:text-gray-500">CASE #{{ str_pad($this->activeCase->id, 4, '0', STR_PAD_LEFT) }}</span>
                                         <span class="text-gray-300 dark:text-gray-700">•</span>
-                                        @if ($this->activeCase->status === 'approved')
+                                        @if ($this->activeCase->status === 'completed')
+                                            <x-badge variant="success" size="sm" dot>Completed</x-badge>
+                                        @elseif ($this->activeCase->status === 'approved')
                                             <x-badge variant="success" size="sm" dot>Approved</x-badge>
                                         @elseif ($this->activeCase->status === 'rejected')
                                             <x-badge variant="danger" size="sm">Rejected</x-badge>
@@ -208,7 +210,7 @@
                                                                     </x-button>
                                                                 </div>
                                                             </div>
-                                                        @elseif ($run->current_state === 'APPROVED')
+                                                        @elseif ($run->current_state === 'COMPLETED' || $run->current_state === 'APPROVED')
                                                             <div class="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-between">
                                                                 <div class="flex items-center gap-2.5">
                                                                     <div class="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
@@ -365,6 +367,9 @@
                                         @if ($latestRun->current_state === 'PENDING_APPROVAL')
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">Pending Officer Approval</div>
                                             <div class="whitespace-pre-wrap">{{ $latestRun->draft_response }}</div>
+                                        @elseif ($latestRun->current_state === 'COMPLETED')
+                                            <div class="font-semibold text-emerald-700 dark:text-emerald-400">Official Response Submitted</div>
+                                            <div class="whitespace-pre-wrap">{{ $latestRun->final_response }}</div>
                                         @elseif ($latestRun->current_state === 'NEEDS_INFORMATION')
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">Additional Information Required</div>
                                             @php

@@ -111,6 +111,43 @@ class CopilotChatTest extends TestCase
         $this->assertNull($run->completed_at);
     }
 
+    public function test_duplicate_approval_is_prevented(): void
+    {
+        $user = $this->officer();
+        ['run_id' => $runId, 'case_id' => $caseId] = $this->pendingRun($user, 'Original draft');
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('approveResponse', $runId)
+            ->assertDispatched('toast');
+
+        $this->assertSame(WorkflowState::Completed->value, WorkflowRun::find($runId)->current_state);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('approveResponse', $runId)
+            ->assertDispatched('toast');
+
+        $this->assertSame(1, Approval::where('workflow_run_id', $runId)->count());
+        $this->assertSame('completed', ServiceCase::find($caseId)->status);
+    }
+
+    public function test_rejection_does_not_persist_final_response(): void
+    {
+        $user = $this->officer();
+        ['run_id' => $runId] = $this->pendingRun($user, 'Original draft');
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->set('rejectingRunId', $runId)
+            ->set('rejectionComment', 'Conflicting statutory provision')
+            ->call('submitRejection')
+            ->assertDispatched('toast');
+
+        $this->assertNull(WorkflowRun::find($runId)->final_response);
+        $this->assertSame(WorkflowState::Rejected->value, WorkflowRun::find($runId)->current_state);
+    }
+
     public function test_officer_can_switch_cases_and_start_new_query(): void
     {
         $user = $this->officer();
@@ -272,8 +309,9 @@ class CopilotChatTest extends TestCase
             ->call('approveResponse', $runId)
             ->assertDispatched('toast');
 
-        $this->assertSame(WorkflowState::Approved->value, WorkflowRun::find($runId)->current_state);
-        $this->assertSame('approved', ServiceCase::find($caseId)->status);
+        $this->assertSame(WorkflowState::Completed->value, WorkflowRun::find($runId)->current_state);
+        $this->assertSame('Original draft', WorkflowRun::find($runId)->final_response);
+        $this->assertSame('completed', ServiceCase::find($caseId)->status);
         $this->assertDatabaseHas('approvals', [
             'workflow_run_id' => $runId,
             'officer_id' => $user->id,
