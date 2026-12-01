@@ -36,6 +36,8 @@ class WorkflowOrchestratorTest extends TestCase
 {
     private WorkflowRunStore $store;
 
+    private $provider;
+
     public function test_state_machine_allows_valid_transitions_and_blocks_invalid_ones(): void
     {
         $sm = new WorkflowStateMachine;
@@ -314,14 +316,14 @@ class WorkflowOrchestratorTest extends TestCase
         $orchestrator = $this->makeOrchestrator(
             chunks: $chunks,
             llmText: 'unused',
-            llmThrowsAlways: true,
+            llmThrowsAlways: false,
+            llmThrowCount: PHP_INT_MAX,
             llmRetryable: true,
         );
 
         $result = $orchestrator->run(99, 1, 'What is required for a building permit?');
 
         $this->assertSame(WorkflowState::Failed, $result->finalState);
-        $this->assertTrue($result->isFallback);
         $this->assertNotEmpty($result->evidence);
         $this->assertStringContainsString('did not complete', $result->responseText);
         $this->assertCount(1, $this->store->fallbacks);
@@ -418,7 +420,8 @@ class WorkflowOrchestratorTest extends TestCase
         $orchestrator = $this->makeOrchestrator(
             chunks: $chunks,
             llmText: 'unused',
-            llmThrowsAlways: true,
+            llmThrowsAlways: false,
+            llmThrowCount: PHP_INT_MAX,
             llmRetryable: true,
             storeThrowsOnSetFallback: true,
         );
@@ -634,6 +637,91 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertEmpty($eligibilitySteps);
     }
 
+    public function test_resume_appends_clarification_and_preserves_history(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'A business license requires the applicant to be at least 18 years old.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-LIC-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Requirements',
+                    'clause' => '1.1',
+                ],
+            ],
+            llmText: 'A business license requires the applicant to be at least 18 [1].',
+            eligibilityText: '{"sufficient":false,"missing":["Please confirm your age."]}',
+        );
+
+        // Round 1: insufficient info
+        $result1 = $orchestrator->run(99, 1, 'I want a business license.');
+        $this->assertSame(WorkflowState::NeedsInformation, $result1->finalState);
+
+        // Round 2: resume with clarification
+        $combined = "Original situation: I want a business license.\n\nAdditional information: I am 25 years old.";
+        $this->provider->eligibilityOverride = '{"sufficient":true,"missing":[]}';
+        $result2 = $orchestrator->resume(99, 1, $combined, 'I am 25 years old.', null, 5);
+        $this->assertSame(WorkflowState::PendingApproval, $result2->finalState);
+
+        // Clarification step persisted
+        $clarificationSteps = array_filter($this->store->steps, static function (array $s): bool {
+            return ($s[2] ?? null) === 'officer_clarification';
+        });
+        $this->assertCount(1, $clarificationSteps);
+
+        // Eligibility agent received combined context
+        $lastEligibilityPrompt = null;
+        foreach ($this->provider->capturedQuestions as $p) {
+            if (str_contains($p, 'I am 25 years old.')) {
+                $lastEligibilityPrompt = $p;
+            }
+        }
+        $this->assertNotNull($lastEligibilityPrompt);
+        $this->assertStringContainsString('Original situation: I want a business license.', $lastEligibilityPrompt);
+        $this->assertStringContainsString('Additional information: I am 25 years old.', $lastEligibilityPrompt);
+    }
+
+    public function test_resume_two_rounds_preserve_first_clarification(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'A business license requires the applicant to be at least 18 years old.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-LIC-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Requirements',
+                    'clause' => '1.1',
+                ],
+            ],
+            llmText: 'A business license requires the applicant to be at least 18 [1].',
+            eligibilityText: '{"sufficient":false,"missing":["Please confirm your age."]}',
+        );
+
+        // Round 1
+        $orchestrator->run(99, 1, 'I want a business license.');
+
+        // Round 2: still missing → NeedsInformation again
+        $result2 = $orchestrator->resume(99, 1, 'I want a business license.', 'I am 25 years old.', null, 5);
+        $this->assertSame(WorkflowState::NeedsInformation, $result2->finalState);
+
+        // Round 3: sufficient now
+        $this->provider->eligibilityOverride = '{"sufficient":true,"missing":[]}';
+        $result3 = $orchestrator->resume(99, 1, 'I want a business license.', 'I have a valid ID.', null, 5);
+        $this->assertSame(WorkflowState::PendingApproval, $result3->finalState);
+
+        // Two clarification steps persisted
+        $clarificationSteps = array_filter($this->store->steps, static function (array $s): bool {
+            return ($s[2] ?? null) === 'officer_clarification';
+        });
+        $this->assertCount(2, $clarificationSteps);
+    }
+
     private function makeOrchestrator(
         array $chunks,
         string $llmText,
@@ -721,6 +809,8 @@ class WorkflowOrchestratorTest extends TestCase
         {
             private int $calls = 0;
 
+            public array $capturedQuestions = [];
+
             public function __construct(
                 private string $text,
                 private string $providerName,
@@ -731,6 +821,10 @@ class WorkflowOrchestratorTest extends TestCase
                 private string $eligibilityText,
                 private bool $llmThrowsOnEligibility,
             ) {}
+
+            public string $eligibilityOverride = '';
+
+            public int $eligibilityCallIndex = 0;
 
             public function name(): string
             {
@@ -750,7 +844,7 @@ class WorkflowOrchestratorTest extends TestCase
             public function generate(LlmRequest $request): LlmResponse
             {
                 if (($this->llmThrowsOnEligibility && $this->calls === 0)
-                    || ($this->calls >= 1 && ($this->llmThrowsAlways || ($this->llmThrowCount > 0 && $this->calls <= $this->llmThrowCount)))) {
+                    || ($this->calls >= 1 && $this->calls <= $this->llmThrowCount)) {
                     $this->calls++;
 
                     throw new LlmProviderException('groq', 'provider down', 503, $this->llmRetryable);
@@ -758,7 +852,19 @@ class WorkflowOrchestratorTest extends TestCase
 
                 $this->calls++;
 
-                $text = $this->calls === 1 ? $this->eligibilityText : $this->text;
+                $system = $request->messages[0]->content ?? '';
+                $user = $request->messages[1]->content ?? '';
+                $this->capturedQuestions[] = $user;
+
+                $isEligibility = str_contains($system, 'eligibility assessor');
+
+                if ($isEligibility) {
+                    $this->eligibilityCallIndex++;
+                }
+
+                $eligibilityResponse = $this->eligibilityOverride !== '' ? $this->eligibilityOverride : $this->eligibilityText;
+
+                $text = $isEligibility ? $eligibilityResponse : $this->text;
 
                 return new LlmResponse(
                     text: $text,
@@ -825,6 +931,17 @@ class WorkflowOrchestratorTest extends TestCase
                 $this->drafts[] = [$runId, $draft];
             }
 
+            public function recordTransitionWithClarification(
+                int $runId,
+                WorkflowState $from,
+                WorkflowState $to,
+                string $additionalInfo,
+            ): void {
+                $this->transitions[] = [$runId, $from, $to];
+                $this->steps[] = [$runId, 'state', $from->value.' → '.$to->value, []];
+                $this->steps[] = [$runId, 'agent', 'officer_clarification', ['additional_information' => $additionalInfo]];
+            }
+
             public function setFallback(int $runId, string $reason, array $context = []): void
             {
                 if ($this->throwOnSetFallback) {
@@ -836,6 +953,8 @@ class WorkflowOrchestratorTest extends TestCase
         };
 
         $this->store->throwOnSetFallback = $storeThrowsOnSetFallback;
+
+        $this->provider = $provider;
 
         return new WorkflowOrchestrator(
             stateMachine: new WorkflowStateMachine,

@@ -39,41 +39,14 @@ class WorkflowOrchestrator
         $state = WorkflowState::Received;
         $history = [$state];
 
-        $resolution = null;
-        $outcome = null;
-
         try {
-            // Step 1: Eligibility / Initial Information Check (evidence-driven)
             $state = $this->advance($runId, $state, WorkflowState::EligibilityCheck, $history);
 
-            try {
-                $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
-            } catch (Throwable $e) {
-                throw $e;
-            }
+            $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
 
-            // Assess regulatory evidence BEFORE eligibility clarification.
             $assessment = $this->assessor->assessDetailed($outcome, $question);
             if ($assessment['status'] !== AnswerStatus::Answered) {
-                $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
-
-                $citations = $this->citations($outcome->chunks);
-
-                $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
-                    'outcome' => 'safe_refusal',
-                    'reason' => $assessment['reason'],
-                    'citations' => $citations,
-                ]);
-
-                return new WorkflowResult(
-                    finalState: $state,
-                    stateHistory: $history,
-                    responseText: 'I do not have enough verified regulatory evidence to answer this request.',
-                    evidence: $outcome->chunks,
-                    error: $assessment['reason'],
-                    runId: $runId,
-                    isFallback: false,
-                );
+                return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
             $eligibility = $this->eligibilityAgent->analyze($question, $outcome->chunks);
@@ -95,7 +68,6 @@ class WorkflowOrchestrator
                 );
             }
 
-            // Step 2: Procedure & Evidence Resolution (reuse retrieved chunks)
             $state = $this->advance($runId, $state, WorkflowState::ProcedureResolution, $history);
             $resolution = $this->procedureAgent->resolve($userId, $question, $limit, $outcome);
             $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
@@ -104,30 +76,98 @@ class WorkflowOrchestrator
             ]);
 
             if ($resolution['status'] !== AnswerStatus::Answered) {
-                $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+                return $this->safeRefusal($runId, $state, $history, $resolution['chunks'], $resolution['reason']);
+            }
 
-                $citations = $this->citations($resolution['chunks']);
+            return $this->finishDrafting($runId, $userId, $question, $model, $resolution['chunks'], $state, $history);
+        } catch (Throwable $e) {
+            if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
+                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
+            }
 
-                $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
-                    'outcome' => 'safe_refusal',
-                    'reason' => $resolution['reason'],
-                    'citations' => $citations,
-                ]);
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Workflow execution failed due to an unexpected error.',
+                error: $e->getMessage(),
+                runId: $runId,
+            );
+        }
+    }
+
+    public function resume(int $runId, int $userId, string $question, string $additionalInfo, ?string $model = null, int $limit = 5): WorkflowResult
+    {
+        $state = WorkflowState::NeedsInformation;
+        $history = [$state];
+
+        try {
+            $this->store->recordTransitionWithClarification(
+                $runId,
+                WorkflowState::NeedsInformation,
+                WorkflowState::EligibilityCheck,
+                $additionalInfo,
+            );
+            $state = WorkflowState::EligibilityCheck;
+            $history[] = $state;
+
+            $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
+
+            $assessment = $this->assessor->assessDetailed($outcome, $question);
+            if ($assessment['status'] !== AnswerStatus::Answered) {
+                return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
+            }
+
+            $eligibility = $this->eligibilityAgent->analyze($question, $outcome->chunks);
+            $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
+                'sufficient' => $eligibility['sufficient'],
+                'missing' => $eligibility['missing'],
+            ]);
+
+            if (! $eligibility['sufficient']) {
+                $state = $this->advance($runId, $state, WorkflowState::NeedsInformation, $history);
 
                 return new WorkflowResult(
                     finalState: $state,
                     stateHistory: $history,
-                    responseText: 'I do not have enough verified regulatory evidence to answer this request.',
-                    evidence: $resolution['chunks'],
-                    error: $resolution['reason'],
+                    responseText: 'Additional information is required before proceeding: '.implode(' ', $eligibility['missing']),
+                    missingInformation: $eligibility['missing'],
+                    evidence: $outcome->chunks,
                     runId: $runId,
-                    isFallback: false,
                 );
             }
 
-            // Step 3: Response Drafting
+            $state = $this->advance($runId, $state, WorkflowState::ProcedureResolution, $history);
+            $resolution = $this->procedureAgent->resolve($userId, $question, $limit, $outcome);
+            $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
+                'status' => $resolution['status']->value,
+                'reason' => $resolution['reason'],
+            ]);
+
+            if ($resolution['status'] !== AnswerStatus::Answered) {
+                return $this->safeRefusal($runId, $state, $history, $resolution['chunks'], $resolution['reason']);
+            }
+
+            return $this->finishDrafting($runId, $userId, $question, $model, $resolution['chunks'], $state, $history);
+        } catch (Throwable $e) {
+            if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
+                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
+            }
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Workflow execution failed due to an unexpected error.',
+                error: $e->getMessage(),
+                runId: $runId,
+            );
+        }
+    }
+
+    private function finishDrafting(int $runId, int $userId, string $question, ?string $model, array $chunks, WorkflowState $state, array &$history): WorkflowResult
+    {
+        try {
             $state = $this->advance($runId, $state, WorkflowState::ResponseDrafting, $history);
-            $llmResponse = $this->drafterAgent->draft($question, $resolution['chunks'], $model);
+            $llmResponse = $this->drafterAgent->draft($question, $chunks, $model);
             $this->store->appendStep($runId, 'agent', 'response_drafter', ['question' => $question, 'model' => $model], [
                 'provider' => $llmResponse->provider,
                 'model' => $llmResponse->model,
@@ -141,7 +181,7 @@ class WorkflowOrchestrator
                     finalState: $state,
                     stateHistory: $history,
                     responseText: 'Unable to draft a grounded response from the retrieved evidence.',
-                    evidence: $resolution['chunks'],
+                    evidence: $chunks,
                     provider: $llmResponse->provider,
                     model: $llmResponse->model,
                     error: 'Empty LLM response.',
@@ -149,7 +189,7 @@ class WorkflowOrchestrator
                 );
             }
 
-            $citation = $this->citationValidator->analyze($llmResponse->text, $resolution['chunks']);
+            $citation = $this->citationValidator->analyze($llmResponse->text, $chunks);
 
             if ($citation['valid_ids'] === []) {
                 $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
@@ -158,7 +198,7 @@ class WorkflowOrchestrator
                     finalState: $state,
                     stateHistory: $history,
                     responseText: 'I could not produce a grounded response with valid citations.',
-                    evidence: $resolution['chunks'],
+                    evidence: $chunks,
                     provider: $llmResponse->provider,
                     model: $llmResponse->model,
                     error: 'No valid citations in draft.',
@@ -168,60 +208,44 @@ class WorkflowOrchestrator
 
             $this->store->saveDraft($runId, $llmResponse->text);
 
-            // Step 4: Route to Officer Approval
             $state = $this->advance($runId, $state, WorkflowState::PendingApproval, $history);
 
             return new WorkflowResult(
                 finalState: $state,
                 stateHistory: $history,
                 responseText: $llmResponse->text,
-                evidence: $resolution['chunks'],
+                evidence: $chunks,
                 provider: $llmResponse->provider,
                 model: $llmResponse->model,
                 runId: $runId,
             );
         } catch (LlmProviderException $e) {
-            $chunks = $resolution['chunks'] ?? ($outcome !== null ? $outcome->chunks : []);
+            $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
 
-            if ($chunks !== []) {
-                $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
-
-                try {
-                    $this->store->setFallback($runId, $e->getMessage(), [
-                        'citations' => $this->citations($chunks),
-                    ]);
-                } catch (Throwable $persistenceException) {
-                    return new WorkflowResult(
-                        finalState: $state,
-                        stateHistory: $history,
-                        responseText: 'Workflow execution failed due to an unexpected error.',
-                        error: $e->getMessage().' (fallback persistence failed: '.$persistenceException->getMessage().')',
-                        runId: $runId,
-                        isFallback: false,
-                    );
-                }
-
+            try {
+                $this->store->setFallback($runId, $e->getMessage(), [
+                    'citations' => $this->citations($chunks),
+                ]);
+            } catch (Throwable $persistenceException) {
                 return new WorkflowResult(
                     finalState: $state,
                     stateHistory: $history,
-                    responseText: 'The multi-agent workflow did not complete. Showing retrieved regulatory information only.',
-                    evidence: $chunks,
-                    provider: $e->provider,
-                    error: $e->getMessage(),
+                    responseText: 'Workflow execution failed due to an unexpected error.',
+                    error: $e->getMessage().' (fallback persistence failed: '.$persistenceException->getMessage().')',
                     runId: $runId,
-                    isFallback: true,
+                    isFallback: false,
                 );
             }
-
-            $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
 
             return new WorkflowResult(
                 finalState: $state,
                 stateHistory: $history,
-                responseText: 'The AI provider is currently unavailable. Please try again.',
+                responseText: 'The multi-agent workflow did not complete. Showing retrieved regulatory information only.',
+                evidence: $chunks,
                 provider: $e->provider,
                 error: $e->getMessage(),
                 runId: $runId,
+                isFallback: true,
             );
         } catch (Throwable $e) {
             if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
@@ -236,6 +260,29 @@ class WorkflowOrchestrator
                 runId: $runId,
             );
         }
+    }
+
+    private function safeRefusal(int $runId, WorkflowState $state, array &$history, array $chunks, string $reason): WorkflowResult
+    {
+        $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+        $citations = $this->citations($chunks);
+
+        $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['reason' => $reason], [
+            'outcome' => 'safe_refusal',
+            'reason' => $reason,
+            'citations' => $citations,
+        ]);
+
+        return new WorkflowResult(
+            finalState: $state,
+            stateHistory: $history,
+            responseText: 'I do not have enough verified regulatory evidence to answer this request.',
+            evidence: $chunks,
+            error: $reason,
+            runId: $runId,
+            isFallback: false,
+        );
     }
 
     /**
