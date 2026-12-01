@@ -91,9 +91,11 @@ class EloquentCaseRepository implements CaseRepository
 
         return [
             'id' => $run->id,
+            'run_uuid' => $run->run_uuid,
             'case_id' => $run->case_id,
             'state' => $state,
             'draft_response' => $run->draft_response,
+            'situation' => $run->serviceCase->situation,
         ];
     }
 

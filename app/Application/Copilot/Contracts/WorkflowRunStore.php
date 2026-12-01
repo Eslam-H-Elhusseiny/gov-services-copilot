@@ -50,8 +50,13 @@ interface WorkflowRunStore
     public function saveDraft(int $runId, string $draft): void;
 
     /**
-     * Persist Plain RAG fallback information/reason using the existing schema.
-     * Never modifies the run's state.
+     * Atomically transition the run's state AND append an officer_clarification
+     * step. Both commit together or not at all, preserving CAS semantics.
      */
-    public function setFallback(int $runId, string $reason, array $context = []): void;
+    public function recordTransitionWithClarification(
+        int $runId,
+        WorkflowState $from,
+        WorkflowState $to,
+        string $additionalInfo,
+    ): void;
 }

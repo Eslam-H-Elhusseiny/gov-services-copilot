@@ -290,4 +290,79 @@ class WorkflowRunStoreTest extends TestCase
         $this->assertCount(1, $steps);
         $this->assertSame('RECEIVED → ELIGIBILITY_CHECK', $steps[0]->name);
     }
+
+    public function test_record_transition_with_clarification_persists_both(): void
+    {
+        $run = $this->makeRun($this->officer());
+        DB::table('workflow_runs')->where('id', $run->id)->update(['current_state' => 'NEEDS_INFORMATION']);
+
+        $this->store()->recordTransitionWithClarification(
+            $run->id,
+            WorkflowState::NeedsInformation,
+            WorkflowState::EligibilityCheck,
+            'Officer clarification text',
+        );
+
+        $this->assertSame(
+            WorkflowState::EligibilityCheck->value,
+            WorkflowRun::find($run->id)->current_state,
+        );
+
+        $steps = WorkflowStep::where('workflow_run_id', $run->id)->get();
+        $this->assertTrue($steps->contains(fn ($s) => $s->name === 'NEEDS_INFORMATION → ELIGIBILITY_CHECK'));
+        $this->assertTrue($steps->contains(fn ($s) => $s->name === 'officer_clarification'
+            && ($s->output['additional_information'] ?? null) === 'Officer clarification text'));
+    }
+
+    public function test_record_transition_with_clarification_cas_failure_leaves_no_orphan(): void
+    {
+        $run = $this->makeRun($this->officer());
+        DB::table('workflow_runs')->where('id', $run->id)->update(['current_state' => 'RECEIVED']);
+
+        $beforeSteps = WorkflowStep::where('workflow_run_id', $run->id)->count();
+
+        try {
+            $this->store()->recordTransitionWithClarification(
+                $run->id,
+                WorkflowState::NeedsInformation,
+                WorkflowState::EligibilityCheck,
+                'Orphan attempt',
+            );
+            $this->fail('Expected RuntimeException was not thrown.');
+        } catch (RuntimeException $e) {
+            // expected
+        }
+
+        $this->assertSame('RECEIVED', WorkflowRun::find($run->id)->current_state);
+        $this->assertSame($beforeSteps, WorkflowStep::where('workflow_run_id', $run->id)->count());
+    }
+
+    public function test_record_transition_with_clarification_concurrent_second_throws(): void
+    {
+        $run = $this->makeRun($this->officer());
+        DB::table('workflow_runs')->where('id', $run->id)->update(['current_state' => 'NEEDS_INFORMATION']);
+
+        $this->store()->recordTransitionWithClarification(
+            $run->id,
+            WorkflowState::NeedsInformation,
+            WorkflowState::EligibilityCheck,
+            'First clarification',
+        );
+
+        $beforeSteps = WorkflowStep::where('workflow_run_id', $run->id)->count();
+
+        try {
+            $this->store()->recordTransitionWithClarification(
+                $run->id,
+                WorkflowState::NeedsInformation,
+                WorkflowState::EligibilityCheck,
+                'Second concurrent clarification',
+            );
+            $this->fail('Expected RuntimeException was not thrown.');
+        } catch (RuntimeException $e) {
+            // expected
+        }
+
+        $this->assertSame($beforeSteps, WorkflowStep::where('workflow_run_id', $run->id)->count());
+    }
 }

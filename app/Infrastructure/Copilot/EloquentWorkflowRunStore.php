@@ -105,4 +105,53 @@ class EloquentWorkflowRunStore implements WorkflowRunStore
             'created_at' => now(),
         ]);
     }
+
+    public function recordTransitionWithClarification(
+        int $runId,
+        WorkflowState $from,
+        WorkflowState $to,
+        string $additionalInfo,
+    ): void {
+        if (! $this->stateMachine->canTransition($from, $to)) {
+            throw new InvalidArgumentException(sprintf(
+                'Invalid workflow transition from %s to %s.',
+                $from->value,
+                $to->value,
+            ));
+        }
+
+        DB::transaction(function () use ($runId, $from, $to, $additionalInfo): void {
+            $affected = WorkflowRun::whereKey($runId)
+                ->where('current_state', $from->value)
+                ->update(['current_state' => $to->value]);
+
+            if ($affected === 0) {
+                throw new RuntimeException(sprintf(
+                    'Workflow run %d is not in state %s; transition rejected.',
+                    $runId,
+                    $from->value,
+                ));
+            }
+
+            WorkflowStep::create([
+                'workflow_run_id' => $runId,
+                'step_type' => WorkflowStep::TYPE_STATE,
+                'name' => $from->value.' → '.$to->value,
+                'input' => [],
+                'output' => [],
+                'status' => 'completed',
+                'created_at' => now(),
+            ]);
+
+            WorkflowStep::create([
+                'workflow_run_id' => $runId,
+                'step_type' => WorkflowStep::TYPE_AGENT,
+                'name' => 'officer_clarification',
+                'input' => [],
+                'output' => ['additional_information' => $additionalInfo],
+                'status' => 'completed',
+                'created_at' => now(),
+            ]);
+        });
+    }
 }
