@@ -3,19 +3,19 @@
 namespace App\Application\Copilot\Agents;
 
 use App\Application\Copilot\Answer\AnswerStatus;
-use App\Application\Copilot\Answer\EvidenceAssessor;
-use App\Application\Copilot\Retrieval\RetrieveKnowledge;
+use App\Application\Copilot\Tools\GetServiceRequirementsTool;
+use App\Application\Copilot\Tools\SearchRegulationsTool;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 
 /**
- * FR-04 Agent 2: Retrieves relevant regulatory evidence and assesses
- * whether it is sufficient, incomplete/conflicting, or insufficient.
+ * FR-04 Agent 2: Retrieves relevant regulatory evidence and organizes the
+ * supported requirements, preserving the existing assessment/decision behavior.
  */
 final class ProcedureResolverAgent
 {
     public function __construct(
-        private RetrieveKnowledge $retrieve,
-        private EvidenceAssessor $assessor,
+        private SearchRegulationsTool $search,
+        private GetServiceRequirementsTool $requirements,
     ) {}
 
     /**
@@ -27,32 +27,18 @@ final class ProcedureResolverAgent
      */
     public function resolve(int $userId, string $question, int $limit = 5): array
     {
-        $outcome = $this->retrieve->handle($userId, $question, $limit);
-        $assessment = $this->assessor->assessDetailed($outcome, $question);
-        $status = $assessment['status'];
+        $search = $this->search->execute($userId, ['query' => $question, 'limit' => $limit]);
+        $outcome = $search['outcome'];
 
-        if ($status !== AnswerStatus::Answered) {
-            return [
-                'status' => $status,
-                'reason' => $assessment['reason'],
-                'chunks' => $outcome->chunks,
-            ];
-        }
-
-        $filtered = $this->assessor->filterConflicting($outcome->chunks);
-
-        if ($filtered === null || $filtered === []) {
-            return [
-                'status' => AnswerStatus::ClarificationRequired,
-                'reason' => 'Conflicting document versions require clarification.',
-                'chunks' => $outcome->chunks,
-            ];
-        }
+        $requirements = $this->requirements->execute($userId, [
+            'outcome' => $outcome,
+            'question' => $question,
+        ]);
 
         return [
-            'status' => AnswerStatus::Answered,
-            'reason' => $assessment['reason'],
-            'chunks' => $filtered,
+            'status' => AnswerStatus::from($requirements['status']),
+            'reason' => $requirements['reason'],
+            'chunks' => $requirements['chunks'] ?? $outcome->chunks,
         ];
     }
 }

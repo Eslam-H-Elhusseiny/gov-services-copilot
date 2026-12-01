@@ -10,7 +10,10 @@ use App\Domain\Copilot\Retrieval\RetrievedChunk;
 
 /**
  * FR-04 Agent 3: Drafts a grounded official response from validated evidence
- * while preserving provider and model transparency.
+ * while preserving provider and model transparency. The drafter relies only on
+ * the retrieved evidence blocks; no separately extracted fee/timeline summary
+ * is appended, because the retrieval flow does not provide a reliable service
+ * identity to scope such extraction.
  */
 final class ResponseDrafterAgent
 {

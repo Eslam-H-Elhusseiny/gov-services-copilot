@@ -10,6 +10,8 @@ use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Llm\LlmProviderManager;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
+use App\Application\Copilot\Tools\GetServiceRequirementsTool;
+use App\Application\Copilot\Tools\SearchRegulationsTool;
 use App\Application\Copilot\Workflow\WorkflowOrchestrator;
 use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Embedding\EmbeddingResult;
@@ -19,6 +21,7 @@ use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
 use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\Retrieval\KeywordSearch;
+use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\Retrieval\RrfFuser;
 use App\Domain\Copilot\Vector\VectorIndex;
 use App\Domain\Copilot\Vector\VectorPoint;
@@ -42,6 +45,138 @@ class WorkflowOrchestratorTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $sm->transition(WorkflowState::Received, WorkflowState::Completed);
+    }
+
+    public function test_response_drafter_does_not_include_fee_timeline_extraction_context(): void
+    {
+        $captured = new class
+        {
+            public ?LlmRequest $request = null;
+        };
+
+        $provider = new class($captured) implements LlmProvider
+        {
+            public function __construct(private object $captured) {}
+
+            public function name(): string
+            {
+                return 'test';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return $capability === LlmCapability::TextGeneration;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                $this->captured->request = $request;
+
+                return new LlmResponse(
+                    text: 'draft',
+                    toolCalls: [],
+                    finishReason: 'stop',
+                    usage: new TokenUsage(1, 1, 2),
+                    provider: 'test',
+                    model: 'test-model',
+                    durationMs: 1,
+                );
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'test', 'test');
+
+        $drafter = new ResponseDrafterAgent($manager, 'test-model');
+
+        $chunks = [
+            new RetrievedChunk(1, 'A building permit requires a valid national ID.', 1, 1, 'GOV-BLD-001A_docx', 1, 'Requirements', '2.1', 0.9, 1, 'dense'),
+            new RetrievedChunk(2, 'The processing fee is 100 PHP and takes 5 working days.', 1, 1, 'GOV-BLD-001A_docx', 2, 'Fees', '3.1', 0.8, 2, 'dense'),
+        ];
+
+        $drafter->draft('What is the fee?', $chunks);
+
+        $prompt = $captured->request->messages[1]->content;
+
+        $this->assertStringNotContainsString('Fee/Timeline', $prompt);
+        $this->assertStringNotContainsString('candidate, unverified', $prompt);
+    }
+
+    public function test_response_drafter_preserves_raw_evidence_blocks_and_numbering(): void
+    {
+        $captured = new class
+        {
+            public ?LlmRequest $request = null;
+        };
+
+        $provider = new class($captured) implements LlmProvider
+        {
+            public function __construct(private object $captured) {}
+
+            public function name(): string
+            {
+                return 'test';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return $capability === LlmCapability::TextGeneration;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                $this->captured->request = $request;
+
+                return new LlmResponse(
+                    text: 'draft',
+                    toolCalls: [],
+                    finishReason: 'stop',
+                    usage: new TokenUsage(1, 1, 2),
+                    provider: 'test',
+                    model: 'test-model',
+                    durationMs: 1,
+                );
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'test', 'test');
+
+        $drafter = new ResponseDrafterAgent($manager, 'test-model');
+
+        $chunks = [
+            new RetrievedChunk(1, 'A building permit requires a valid national ID.', 1, 1, 'GOV-BLD-001A_docx', 1, 'Requirements', '2.1', 0.9, 1, 'dense'),
+            new RetrievedChunk(2, 'The processing fee is 100 PHP.', 1, 1, 'GOV-BLD-001A_docx', 2, 'Fees', '3.1', 0.8, 2, 'dense'),
+        ];
+
+        $drafter->draft('What is the fee?', $chunks);
+
+        $prompt = $captured->request->messages[1]->content;
+
+        $this->assertStringContainsString('[1] (GOV-BLD-001A_docx): A building permit requires a valid national ID.', $prompt);
+        $this->assertStringContainsString('[2] (GOV-BLD-001A_docx): The processing fee is 100 PHP.', $prompt);
     }
 
     public function test_orchestrator_returns_needs_information_when_question_is_too_short(): void
@@ -210,7 +345,10 @@ class WorkflowOrchestratorTest extends TestCase
         $docs->method('findChunksByIds')->willReturn($chunks);
 
         $retrieve = new RetrieveKnowledge($embeddings, $vectors, $keyword, new RrfFuser, $docs);
-        $procedure = new ProcedureResolverAgent($retrieve, new EvidenceAssessor);
+        $procedure = new ProcedureResolverAgent(
+            new SearchRegulationsTool($retrieve),
+            new GetServiceRequirementsTool(new EvidenceAssessor),
+        );
 
         $provider = new class($llmText, $providerName, $modelName) implements LlmProvider
         {
