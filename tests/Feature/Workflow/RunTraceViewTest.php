@@ -192,6 +192,133 @@ class RunTraceViewTest extends TestCase
             ->assertSee('FAILED');
     }
 
+    public function test_needs_information_shows_latest_missing_questions(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'NEEDS_INFORMATION', 'draft_response' => null]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'eligibility_identifier',
+            'input' => [],
+            'output' => ['sufficient' => false, 'missing' => ['What is the midwife license number?']],
+            'status' => 'completed',
+            'created_at' => now()->subMinute(),
+        ]);
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'eligibility_identifier',
+            'input' => [],
+            'output' => ['sufficient' => false, 'missing' => ['Please provide the birth notification.']],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertSee('Additional Information Required')
+            ->assertSee('Please provide the birth notification.')
+            ->assertDontSee('What is the midwife license number?');
+    }
+
+    public function test_needs_information_shows_previously_provided_answers(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'NEEDS_INFORMATION', 'draft_response' => null]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'officer_clarification',
+            'input' => [],
+            'output' => ['additional_information' => 'First answer text'],
+            'status' => 'completed',
+            'created_at' => now()->subMinute(),
+        ]);
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'officer_clarification',
+            'input' => [],
+            'output' => ['additional_information' => 'Second answer text'],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'eligibility_identifier',
+            'input' => [],
+            'output' => ['sufficient' => false, 'missing' => ['More info needed.']],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertSee('Previously provided')
+            ->assertSee('Your previous answer was saved.')
+            ->assertSee('First answer text')
+            ->assertSee('Second answer text');
+    }
+
+    public function test_needs_information_hides_previous_answers_when_none(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'NEEDS_INFORMATION', 'draft_response' => null]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'eligibility_identifier',
+            'input' => [],
+            'output' => ['sufficient' => false, 'missing' => ['More info needed.']],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertDontSee('Previously provided')
+            ->assertDontSee('Your previous answer was saved.');
+    }
+
     public function test_trace_displays_approval_info_when_available(): void
     {
         $user = $this->officer();

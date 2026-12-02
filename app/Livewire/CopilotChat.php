@@ -31,6 +31,8 @@ class CopilotChat extends Component
 
     public bool $isSubmitting = false;
 
+    public string $clarificationInput = '';
+
     public string $situationInput = '';
 
     public string $searchQuery = '';
@@ -497,6 +499,51 @@ class CopilotChat extends Component
         }
 
         $this->dispatch('toast', type: 'success', message: 'Document archived and removed from retrieval.');
+    }
+
+    public function resumeClarification(RunWorkflow $runWorkflow): void
+    {
+        $data = $this->validate([
+            'clarificationInput' => 'required|min:5|string',
+        ]);
+
+        $runId = $this->lastWorkflowRunId;
+
+        if ($runId === null) {
+            $activeCase = $this->activeCase;
+            $runId = $activeCase?->workflowRuns?->first()?->id;
+        }
+
+        if ($runId === null) {
+            $this->dispatch('toast', type: 'error', message: 'No workflow run available to resume.');
+
+            return;
+        }
+
+        if ($this->isSubmitting) {
+            return;
+        }
+
+        $this->isSubmitting = true;
+
+        try {
+            $result = $runWorkflow->resume($runId, Auth::id(), $data['clarificationInput'], $this->selectedModel);
+
+            $this->clarificationInput = '';
+            $this->dispatch('toast', type: 'info', message: match ($result->finalState->value) {
+                'PENDING_APPROVAL' => 'Workflow completed. Response is pending officer approval.',
+                'NEEDS_INFORMATION' => 'Additional information is still required.',
+                'CANCELLED' => 'Workflow ended without a generated response.',
+                'FAILED' => $result->isFallback
+                    ? 'Workflow did not complete. Retrieved regulatory information is shown.'
+                    : 'Workflow execution failed. Please try again.',
+                default => 'Consultation updated.',
+            });
+        } catch (RuntimeException $e) {
+            $this->dispatch('toast', type: 'error', message: 'Consultation could not be processed. Please try again.');
+        } finally {
+            $this->isSubmitting = false;
+        }
     }
 
     public function searchKnowledge(RetrieveKnowledge $retrieve): void

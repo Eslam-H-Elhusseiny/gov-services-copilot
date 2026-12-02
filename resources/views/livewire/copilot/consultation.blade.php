@@ -373,9 +373,10 @@
                                         @elseif ($latestRun->current_state === 'NEEDS_INFORMATION')
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">Additional Information Required</div>
                                             @php
-                                                $missingStep = $latestRun->steps->first(fn ($s) => is_array($s->output) && isset($s->output['missing']));
+                                                $missingStep = $latestRun->steps->last(fn ($s) => is_array($s->output) && isset($s->output['missing']));
                                                 $missingItems = is_array($missingStep?->output['missing'] ?? null) ? $missingStep->output['missing'] : [];
                                                 $reasonStep = $latestRun->steps->last(fn ($s) => is_array($s->output) && isset($s->output['reason']));
+                                                $clarificationSteps = $latestRun->steps->filter(fn ($s) => $s->name === 'officer_clarification')->values();
                                             @endphp
                                             @if (! empty($missingItems))
                                                 <ul class="list-disc pl-4 space-y-1">
@@ -386,6 +387,30 @@
                                             @elseif ($reasonStep)
                                                 <div>{{ $reasonStep->output['reason'] }}</div>
                                             @endif
+
+                                            @if ($clarificationSteps->isNotEmpty())
+                                                <div class="mt-2 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3 space-y-1">
+                                                    <div class="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your previous answer was saved.</div>
+                                                    <div class="text-xs font-semibold text-gray-700 dark:text-gray-300">Previously provided</div>
+                                                    <ol class="list-decimal pl-5 space-y-1 text-xs text-gray-600 dark:text-gray-400">
+                                                        @foreach ($clarificationSteps as $clarification)
+                                                            <li>{{ $clarification->output['additional_information'] ?? '' }}</li>
+                                                        @endforeach
+                                                    </ol>
+                                                </div>
+                                            @endif
+
+                                            <div class="mt-3 space-y-2">
+                                                <textarea
+                                                    wire:model="clarificationInput"
+                                                    rows="3"
+                                                    placeholder="Provide the additional information requested..."
+                                                    class="w-full rounded-2xl p-3 text-xs sm:text-sm bg-gray-50 dark:bg-[#141414] border border-gray-200 dark:border-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                                                ></textarea>
+                                                <x-button variant="primary" size="sm" wire:click="resumeClarification" wire:loading.attr="disabled">
+                                                    Resume Workflow
+                                                </x-button>
+                                            </div>
                                         @elseif ($latestRun->current_state === 'CANCELLED' && $safeRefusalStep)
                                             <div class="font-semibold text-rose-700 dark:text-rose-400">Safe Refusal</div>
                                             <div>Insufficient or conflicting regulatory evidence; no generated response available.</div>
@@ -401,10 +426,10 @@
                                         @else
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">{{ $latestRun->current_state }}</div>
                                         @endif
-
-                                        @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
                                     </div>
                                 </div>
+
+                                @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
                             @else
                                 <div class="flex items-start gap-2">
                                     <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
@@ -418,7 +443,8 @@
                 </div>
                 </div>
 
-                <!-- Floating / Anchored Prompt Input Area -->
+                <!-- Floating / Anchored Prompt Input Area (New Consultation only) -->
+                @if (! $this->activeCase)
                 <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/95 to-transparent dark:from-[#131314] dark:via-[#131314]/95 dark:to-transparent pt-4 sm:pt-6 pb-3 sm:pb-6 px-3 sm:px-6 lg:px-8 pointer-events-none">
                     <div class="max-w-4xl mx-auto pointer-events-auto">
                         <form wire:submit.prevent="submitSituation" class="relative">
@@ -475,4 +501,5 @@
                         </form>
                     </div>
                 </div>
+                @endif
 

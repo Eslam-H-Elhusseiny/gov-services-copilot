@@ -46,8 +46,8 @@
                                 $summary = $output['is_fallback'] ? 'Fallback: sources only' : 'No fallback';
                             } elseif (isset($output['sufficient'])) {
                                 $summary = $output['sufficient'] ? 'Sufficient information' : 'Missing information';
-                            } elseif (isset($output['provider'])) {
-                                $summary = 'Provider: '.$output['provider'].' / '.$output['model'];
+                        } elseif (isset($output['additional_information'])) {
+                            $summary = 'Officer clarification provided';
                             }
                             if (isset($output['citations']) && is_array($output['citations'])) {
                                 $summary = ($summary ? $summary.' ' : '').'('.count($output['citations']).' citations)';
