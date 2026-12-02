@@ -122,13 +122,11 @@ class EloquentCaseRepository implements CaseRepository
             $finalResponse = $editedContent ?? $run->draft_response;
 
             $run->update([
-                'current_state' => WorkflowState::Completed->value,
-                'final_response' => $finalResponse,
-                'completed_at' => now(),
+                'current_state' => WorkflowState::Approved->value,
             ]);
 
             $run->serviceCase->update([
-                'status' => 'completed',
+                'status' => 'approved',
             ]);
 
             Approval::create([
@@ -153,6 +151,57 @@ class EloquentCaseRepository implements CaseRepository
                     'run_uuid' => $run->run_uuid,
                     'case_id' => $run->case_id,
                     'decision' => $isEdit ? 'edit_and_approve' : 'approve',
+                ],
+                'created_at' => now(),
+            ]);
+        });
+    }
+
+    public function submitApprovedResponse(int $runId, int $officerId): void
+    {
+        DB::transaction(function () use ($runId, $officerId) {
+            $run = WorkflowRun::with('serviceCase')
+                ->whereHas('serviceCase', fn ($query) => $query->where('user_id', $officerId))
+                ->lockForUpdate()
+                ->find($runId);
+
+            if ($run === null) {
+                throw new RuntimeException('Workflow run not found or not authorized for this officer.');
+            }
+
+            if ($run->current_state !== WorkflowState::Approved->value) {
+                throw new RuntimeException('Only workflow runs approved can be submitted.');
+            }
+
+            $approval = Approval::where('workflow_run_id', $run->id)
+                ->whereIn('decision', ['approve', 'edit_and_approve'])
+                ->latest('id')
+                ->first();
+
+            if ($approval === null) {
+                throw new RuntimeException('No persisted approval found for this workflow run.');
+            }
+
+            $run->update([
+                'current_state' => WorkflowState::Completed->value,
+                'final_response' => $approval->approved_content,
+                'completed_at' => now(),
+            ]);
+
+            $run->serviceCase->update([
+                'status' => 'completed',
+            ]);
+
+            AuditLog::create([
+                'user_id' => $officerId,
+                'action' => 'SUBMIT_OFFICIAL_RESPONSE',
+                'subject_type' => 'workflow_run',
+                'subject_id' => $run->id,
+                'correlation_id' => $run->correlation_id,
+                'details' => [
+                    'run_uuid' => $run->run_uuid,
+                    'case_id' => $run->case_id,
+                    'decision' => $approval->decision,
                     'submitted' => true,
                 ],
                 'created_at' => now(),
