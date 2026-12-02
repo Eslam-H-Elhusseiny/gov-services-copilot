@@ -478,4 +478,277 @@ class LlmProviderManagerBudgetTest extends TestCase
         $this->assertSame((int) $ledger->reserved_tokens, (int) $budget->consumed_tokens);
         $this->assertSame(0, (int) $budget->reserved_tokens);
     }
+
+    public function test_successful_response_with_usage_both_null_marks_unknown(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        // Provider reports usage but token counts are missing
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(null, null), 'groq', 'm', 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+
+        $request = new LlmRequest('m', [new LlmMessage('user', 'hello world')], [], null, 0.0, 10, $user->id, null, 'test_step', 1);
+
+        $response = $manager->generate($request);
+        $this->assertSame('ok', $response->text);
+
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        // Missing token counts -> marked unknown, not completed zero
+        $this->assertSame('unknown', $ledger->status);
+        $this->assertSame(0, (int) $ledger->actual_total_tokens);
+
+        $budget = UserBudget::getOrCreateCurrentPeriod($user->id);
+        $this->assertSame((int) $ledger->reserved_tokens, (int) $budget->consumed_tokens);
+        $this->assertSame(0, (int) $budget->reserved_tokens);
+    }
+
+    public function test_successful_response_with_input_null_output_valid_marks_unknown(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(null, 100), 'groq', 'm', 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+
+        $request = new LlmRequest('m', [new LlmMessage('user', 'hello world')], [], null, 0.0, 10, $user->id, null, 'test_step', 1);
+
+        $manager->generate($request);
+
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        $this->assertSame('unknown', $ledger->status);
+
+        $budget = UserBudget::getOrCreateCurrentPeriod($user->id);
+        $this->assertSame((int) $ledger->reserved_tokens, (int) $budget->consumed_tokens);
+        $this->assertSame(0, (int) $budget->reserved_tokens);
+    }
+
+    public function test_successful_response_with_input_valid_output_null_marks_unknown(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(100, null), 'groq', 'm', 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+
+        $request = new LlmRequest('m', [new LlmMessage('user', 'hello world')], [], null, 0.0, 10, $user->id, null, 'test_step', 1);
+
+        $manager->generate($request);
+
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        $this->assertSame('unknown', $ledger->status);
+
+        $budget = UserBudget::getOrCreateCurrentPeriod($user->id);
+        $this->assertSame((int) $ledger->reserved_tokens, (int) $budget->consumed_tokens);
+        $this->assertSame(0, (int) $budget->reserved_tokens);
+    }
+
+    public function test_successful_response_with_genuine_zero_tokens_records_completed(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(0, 0), 'groq', 'm', 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+
+        $request = new LlmRequest('m', [new LlmMessage('user', 'hello world')], [], null, 0.0, 10, $user->id, null, 'test_step', 1);
+
+        $manager->generate($request);
+
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        $this->assertSame('completed', $ledger->status);
+        $this->assertSame(0, (int) $ledger->actual_total_tokens);
+
+        $budget = UserBudget::getOrCreateCurrentPeriod($user->id);
+        $this->assertSame(0, (int) $budget->consumed_tokens);
+        $this->assertSame(0, (int) $budget->reserved_tokens);
+    }
+
+    public function test_successful_response_with_valid_tokens_records_completed(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(100, 50), 'groq', 'm', 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+
+        $request = new LlmRequest('m', [new LlmMessage('user', 'hello world')], [], null, 0.0, 10, $user->id, null, 'test_step', 1);
+
+        $manager->generate($request);
+
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        $this->assertSame('completed', $ledger->status);
+        $this->assertSame(100, (int) $ledger->actual_input_tokens);
+        $this->assertSame(50, (int) $ledger->actual_output_tokens);
+        $this->assertSame(150, (int) $ledger->actual_total_tokens);
+
+        $budget = UserBudget::getOrCreateCurrentPeriod($user->id);
+        $this->assertSame(150, (int) $budget->consumed_tokens);
+        $this->assertSame(0, (int) $budget->reserved_tokens);
+    }
 }

@@ -123,17 +123,21 @@ final class LlmProviderManager
                 $response = $provider->generate($request);
 
                 if ($ledger !== null) {
-                    if ($response->usage !== null) {
-                        $this->budgetService?->reconcile(
-                            $ledger->id,
-                            $response->usage->inputTokens ?? 0,
-                            $response->usage->outputTokens ?? 0,
-                            'completed',
-                        );
-                    } else {
-                        // Provider responded but did not report usage;
+                    if ($response->usage === null) {
+                        // Provider did not report usage;
                         // conservatively count the full reservation as consumed.
                         $this->budgetService?->markUnknown($ledger->id);
+                    } elseif ($response->usage->inputTokens === null || $response->usage->outputTokens === null) {
+                        // Provider reported usage but did not include token counts;
+                        // conservatively count the full reservation as consumed.
+                        $this->budgetService?->markUnknown($ledger->id);
+                    } else {
+                        $this->budgetService?->reconcile(
+                            $ledger->id,
+                            $response->usage->inputTokens,
+                            $response->usage->outputTokens,
+                            'completed',
+                        );
                     }
                 }
 
