@@ -111,6 +111,31 @@ class CopilotChatTest extends TestCase
         $this->assertNull($run->completed_at);
     }
 
+    public function test_budget_exhaustion_message_is_displayed_on_cancelled_run(): void
+    {
+        $user = $this->officer();
+
+        $fake = new class
+        {
+            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                return new WorkflowResult(
+                    finalState: WorkflowState::Cancelled,
+                    stateHistory: [WorkflowState::Received, WorkflowState::Cancelled],
+                    responseText: 'Monthly token budget has been exhausted. Please try again next month.',
+                    runId: 1,
+                );
+            }
+        };
+        $this->app->instance(RunWorkflow::class, $fake);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->set('situationInput', 'Citizen lost the national ID and needs a replacement.')
+            ->call('submitSituation')
+            ->assertDispatched('toast', type: 'info', message: 'Monthly token budget has been exhausted. Please try again next month.');
+    }
+
     public function test_duplicate_approval_is_prevented(): void
     {
         $user = $this->officer();

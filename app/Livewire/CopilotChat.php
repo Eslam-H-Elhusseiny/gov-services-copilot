@@ -232,7 +232,7 @@ class CopilotChat extends Component
             $message = match ($result->finalState->value) {
                 'PENDING_APPROVAL' => 'Workflow completed. Response is pending officer approval.',
                 'NEEDS_INFORMATION' => 'Additional information is required to complete the analysis.',
-                'CANCELLED' => 'Workflow ended without a generated response.',
+                'CANCELLED' => $result->responseText ?? 'Workflow ended without a generated response.',
                 'FAILED' => $result->isFallback
                     ? 'Workflow did not complete. Retrieved regulatory information is shown.'
                     : 'Workflow execution failed. Please try again.',
@@ -533,7 +533,7 @@ class CopilotChat extends Component
             $this->dispatch('toast', type: 'info', message: match ($result->finalState->value) {
                 'PENDING_APPROVAL' => 'Workflow completed. Response is pending officer approval.',
                 'NEEDS_INFORMATION' => 'Additional information is still required.',
-                'CANCELLED' => 'Workflow ended without a generated response.',
+                'CANCELLED' => $result->responseText ?? 'Workflow ended without a generated response.',
                 'FAILED' => $result->isFallback
                     ? 'Workflow did not complete. Retrieved regulatory information is shown.'
                     : 'Workflow execution failed. Please try again.',
