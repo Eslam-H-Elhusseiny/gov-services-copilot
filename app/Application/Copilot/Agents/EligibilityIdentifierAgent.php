@@ -3,6 +3,7 @@
 namespace App\Application\Copilot\Agents;
 
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmMessage;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
@@ -79,6 +80,8 @@ TXT;
 
         try {
             $response = $this->llm->generate($request);
+        } catch (BudgetExceededException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             throw new \RuntimeException('Eligibility assessment failed: '.$e->getMessage(), 0, $e);
         }

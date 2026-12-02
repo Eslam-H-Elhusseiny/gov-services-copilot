@@ -8,9 +8,9 @@ use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\AnswerStatus;
 use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
-use App\Application\Copilot\Budget\BudgetExceededException;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\WorkflowState;
@@ -87,6 +87,17 @@ class WorkflowOrchestrator
             }
 
             return $this->finishDrafting($runId, $userId, $question, $model, $resolution['chunks'], $state, $history);
+        } catch (BudgetExceededException $e) {
+            $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Monthly token budget has been exhausted. Please try again next month.',
+                evidence: [],
+                runId: $runId,
+                isFallback: false,
+            );
         } catch (Throwable $e) {
             if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
                 $state = $this->advance($runId, $state, WorkflowState::Failed, $history);
@@ -161,6 +172,17 @@ class WorkflowOrchestrator
             }
 
             return $this->finishDrafting($runId, $userId, $question, $model, $resolution['chunks'], $state, $history);
+        } catch (BudgetExceededException $e) {
+            $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Monthly token budget has been exhausted. Please try again next month.',
+                evidence: [],
+                runId: $runId,
+                isFallback: false,
+            );
         } catch (Throwable $e) {
             if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
                 $state = $this->advance($runId, $state, WorkflowState::Failed, $history);

@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
 use App\Application\Copilot\Budget\BudgetService;
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmCapability;
 use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmRequest;
@@ -360,5 +361,69 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
         $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
         $this->assertNotNull($ledger);
         $this->assertSame('qwen/qwen3.8-27b', $ledger->model);
+    }
+
+    public function test_budget_exceeded_exception_propagates_unchanged_from_analyze(): void
+    {
+        config(['copilot.llm.max_retries' => 0, 'copilot.llm.retry_initial_ms' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'groq';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                throw new BudgetExceededException('groq', 'Monthly token budget exhausted.', 0);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+        $agent = new EligibilityIdentifierAgent($manager, 'test-model');
+
+        $chunks = [
+            new RetrievedChunk(1, 'Some regulatory content here.', 1, 1, 'file.pdf', null, 'section', 'clause', 0.9, 1, ''),
+        ];
+
+        $case = ServiceCase::create([
+            'user_id' => $user->id,
+            'title' => 'Test Case',
+            'situation' => 'Test situation',
+            'status' => 'received',
+        ]);
+
+        $workflowRun = WorkflowRun::create([
+            'case_id' => $case->id,
+            'run_uuid' => (string) Str::uuid(),
+            'run_type' => 'officer',
+            'current_state' => 'RECEIVED',
+            'created_at' => now(),
+        ]);
+
+        $this->expectException(BudgetExceededException::class);
+        $agent->analyze('Do I qualify for this service?', $chunks, $user->id, $workflowRun->id);
     }
 }
