@@ -48,14 +48,14 @@ class WorkflowOrchestrator
         try {
             $state = $this->advance($runId, $state, WorkflowState::EligibilityCheck, $history);
 
-            $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
+            $outcome = $this->runWithTimeout('retrieval', fn () => $this->retrieveKnowledge->handle($userId, $question, $limit));
 
             $assessment = $this->assessor->assessDetailed($outcome, $question);
             if ($assessment['status'] !== AnswerStatus::Answered) {
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->eligibilityAgent->analyze($question, $outcome->chunks);
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -75,7 +75,7 @@ class WorkflowOrchestrator
             }
 
             $state = $this->advance($runId, $state, WorkflowState::ProcedureResolution, $history);
-            $resolution = $this->procedureAgent->resolve($userId, $question, $limit, $outcome);
+            $resolution = $this->runWithTimeout('procedure', fn () => $this->procedureAgent->resolve($userId, $question, $limit, $outcome));
             $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
                 'status' => $resolution['status']->value,
                 'reason' => $resolution['reason'],
@@ -122,14 +122,14 @@ class WorkflowOrchestrator
             $history[] = $state;
             $this->stepCount++;
 
-            $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
+            $outcome = $this->runWithTimeout('retrieval', fn () => $this->retrieveKnowledge->handle($userId, $question, $limit));
 
             $assessment = $this->assessor->assessDetailed($outcome, $question);
             if ($assessment['status'] !== AnswerStatus::Answered) {
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->eligibilityAgent->analyze($question, $outcome->chunks);
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -149,7 +149,7 @@ class WorkflowOrchestrator
             }
 
             $state = $this->advance($runId, $state, WorkflowState::ProcedureResolution, $history);
-            $resolution = $this->procedureAgent->resolve($userId, $question, $limit, $outcome);
+            $resolution = $this->runWithTimeout('procedure', fn () => $this->procedureAgent->resolve($userId, $question, $limit, $outcome));
             $this->store->appendStep($runId, 'agent', 'procedure_resolver', ['question' => $question], [
                 'status' => $resolution['status']->value,
                 'reason' => $resolution['reason'],
@@ -179,7 +179,7 @@ class WorkflowOrchestrator
     {
         try {
             $state = $this->advance($runId, $state, WorkflowState::ResponseDrafting, $history);
-            $llmResponse = $this->drafterAgent->draft($question, $chunks, $model);
+            $llmResponse = $this->runWithTimeout('drafting', fn () => $this->drafterAgent->draft($question, $chunks, $model));
             $this->store->appendStep($runId, 'agent', 'response_drafter', ['question' => $question, 'model' => $model], [
                 'provider' => $llmResponse->provider,
                 'model' => $llmResponse->model,
@@ -321,6 +321,32 @@ class WorkflowOrchestrator
         } catch (Throwable) {
             return 20;
         }
+    }
+
+    private function stepTimeout(): int
+    {
+        try {
+            return (int) config('copilot.workflow.step_timeout_seconds', 60);
+        } catch (Throwable) {
+            return 60;
+        }
+    }
+
+    private function runWithTimeout(string $operation, callable $fn): mixed
+    {
+        $start = microtime(true);
+        $result = $fn();
+        $elapsed = microtime(true) - $start;
+
+        if ($elapsed > $this->stepTimeout()) {
+            throw new RuntimeException(sprintf(
+                'Operation [%s] exceeded step timeout of %d seconds.',
+                $operation,
+                $this->stepTimeout(),
+            ));
+        }
+
+        return $result;
     }
 
     private function persistedStepCount(int $runId): int
