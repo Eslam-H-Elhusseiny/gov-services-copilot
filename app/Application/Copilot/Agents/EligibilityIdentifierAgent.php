@@ -19,7 +19,9 @@ final class EligibilityIdentifierAgent
     private const SYSTEM_PROMPT = <<<'TXT'
 You are a government services eligibility assessor. You are given regulatory evidence and a citizen's situation.
 
-Identify which citizen-specific facts or documents required by the regulations are missing, unknown, ambiguous, or unconfirmed.
+First, classify the intent:
+- GENERAL INFORMATIONAL / PROCEDURAL question (asking how a process works, who issues a document, what is required in general, how a situation type is handled). Return {"sufficient": true, "missing": []} and do NOT request citizen-specific information.
+- CITIZEN-SPECIFIC eligibility or registration request (asking whether a particular person/child/case qualifies or can be registered). Only then identify which citizen-specific facts or documents required by the regulations are missing, unknown, ambiguous, or unconfirmed.
 
 Rules:
 - Derive requirements ONLY from the supplied regulatory evidence.

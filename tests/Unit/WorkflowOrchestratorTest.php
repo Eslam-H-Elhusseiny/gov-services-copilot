@@ -722,6 +722,31 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertCount(2, $clarificationSteps);
     }
 
+    public function test_general_procedural_question_proceeds_to_drafting(): void
+    {
+        $orchestrator = $this->makeOrchestrator(
+            chunks: [
+                [
+                    'id' => 10,
+                    'content' => 'A birth notification must be issued by the attending practitioner, licensed midwife, or licensed facility.',
+                    'document_id' => 1,
+                    'document_version_id' => 1,
+                    'filename' => 'GOV-BDC-001.docx',
+                    'page_number' => 1,
+                    'section' => 'Notification',
+                    'clause' => '1.1',
+                ],
+            ],
+            llmText: 'A birth notification must be issued by the attending practitioner, licensed midwife, or licensed facility [1].',
+            eligibilityText: '{"sufficient":true,"missing":[]}',
+        );
+
+        $result = $orchestrator->run(99, 1, 'Is Birth notification supposed to be from the attending practitioner, midwife, or facility?');
+
+        $this->assertSame(WorkflowState::PendingApproval, $result->finalState);
+        $this->assertEmpty($result->missingInformation);
+    }
+
     private function makeOrchestrator(
         array $chunks,
         string $llmText,
