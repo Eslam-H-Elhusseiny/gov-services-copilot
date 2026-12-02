@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use App\Application\Copilot\ApproveResponse;
+use App\Application\Copilot\Budget\BudgetService;
 use App\Application\Copilot\DeleteCase;
 use App\Application\Copilot\Document\ArchiveDocument;
 use App\Application\Copilot\RejectResponse;
@@ -14,7 +15,6 @@ use App\Models\AuditLog;
 use App\Models\Document;
 use App\Models\DocumentVersion;
 use App\Models\ServiceCase;
-use App\Models\UserBudget;
 use App\Models\WorkflowRun;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
@@ -77,6 +77,8 @@ class CopilotChat extends Component
             return;
         }
 
+        $this->budgetSummary = $this->loadBudgetSummary();
+
         $firstCase = $this->baseCasesQuery()->first();
 
         if ($firstCase) {
@@ -125,9 +127,22 @@ class CopilotChat extends Component
         return $query->get();
     }
 
-    public function getUserBudgetProperty(): ?UserBudget
+    public ?array $budgetSummary = null;
+
+    private function loadBudgetSummary(): ?array
     {
-        return Auth::user()?->latestBudget;
+        $userId = Auth::id();
+
+        if ($userId === null) {
+            return null;
+        }
+
+        return app(BudgetService::class)->getSummary($userId);
+    }
+
+    private function refreshBudgetSummary(): void
+    {
+        $this->budgetSummary = $this->loadBudgetSummary();
     }
 
     public function getPendingApprovalsCountProperty(): int
@@ -246,6 +261,7 @@ class CopilotChat extends Component
             $this->dispatch('toast', type: 'error', message: 'Consultation could not be processed. Please try again.');
         } finally {
             $this->isSubmitting = false;
+            $this->refreshBudgetSummary();
         }
     }
 
@@ -501,7 +517,7 @@ class CopilotChat extends Component
         $this->dispatch('toast', type: 'success', message: 'Document archived and removed from retrieval.');
     }
 
-    public function resumeClarification(RunWorkflow $runWorkflow): void
+    public function resumeClarification(): void
     {
         $data = $this->validate([
             'clarificationInput' => 'required|min:5|string',
@@ -527,7 +543,7 @@ class CopilotChat extends Component
         $this->isSubmitting = true;
 
         try {
-            $result = $runWorkflow->resume($runId, Auth::id(), $data['clarificationInput'], $this->selectedModel);
+            $result = app(RunWorkflow::class)->resume($runId, Auth::id(), $data['clarificationInput'], $this->selectedModel);
 
             $this->clarificationInput = '';
             $this->dispatch('toast', type: 'info', message: match ($result->finalState->value) {
@@ -543,6 +559,7 @@ class CopilotChat extends Component
             $this->dispatch('toast', type: 'error', message: 'Consultation could not be processed. Please try again.');
         } finally {
             $this->isSubmitting = false;
+            $this->refreshBudgetSummary();
         }
     }
 

@@ -61,7 +61,7 @@
                 </button>
             </div>
 
-            @if (! Auth::user()->isAdmin())
+            @if (! (Auth::user()?->isAdmin() ?? false))
             <!-- New Consultation Action Button -->
             <div class="p-3">
                 <button
@@ -81,7 +81,7 @@
 
             <!-- Navigation Sections -->
             <div class="px-3 py-1 space-y-1">
-                @if (! Auth::user()->isAdmin())
+                @if (! (Auth::user()?->isAdmin() ?? false))
                 <button
                     type="button"
                     wire:click="$set('activeView', 'consultation')"
@@ -132,7 +132,7 @@
                         </svg>
                         Regulatory Corpus
                     </span>
-                    @if (! Auth::user()->isAdmin())
+                    @if (! (Auth::user()?->isAdmin() ?? false))
                     <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500">Qdrant</span>
                     @endif
                 </button>
@@ -153,7 +153,7 @@
                     <span class="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">T3 Governor</span>
                 </button>
 
-                @if (Auth::user()->isAdmin())
+                @if (Auth::user()?->isAdmin() ?? false)
                     <button
                         type="button"
                         wire:click="$set('activeView', 'document-upload')"
@@ -171,7 +171,7 @@
                 @endif
             </div>
 
-            @if (! Auth::user()->isAdmin())
+            @if (! (Auth::user()?->isAdmin() ?? false))
             <!-- Search Consultations -->
             <div class="px-3 pt-3">
                 <div class="relative">
@@ -235,21 +235,21 @@
 
             @endif
 
-            @if (Auth::user()->isAdmin())
+            @if (Auth::user()?->isAdmin() ?? false)
                 <div class="flex-1 min-h-0"></div>
             @endif
 
             <!-- Bottom User Profile Card & Theme Toggle -->
             <div class="mt-auto flex-shrink-0 w-full p-3 border-t space-y-2.5" style="border-color: var(--border-primary);">
-                @if (! Auth::user()->isAdmin())
+                @if (! (Auth::user()?->isAdmin() ?? false))
                 <!-- Token Budget Mini Widget -->
                 <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-[#141414] border border-gray-200/80 dark:border-gray-800/80">
                     <div class="flex items-center justify-between text-[11px] mb-1 font-medium">
                         <span class="text-gray-500 dark:text-gray-400">Monthly Tokens</span>
-                        <span class="text-gray-800 dark:text-gray-200 font-mono">{{ number_format($this->userBudget?->available_tokens ?? 241580) }} left</span>
+                        <span class="text-gray-800 dark:text-gray-200 font-mono">{{ number_format($this->budgetSummary['available_tokens'] ?? 0) }} left</span>
                     </div>
                     <div class="w-full bg-gray-200 dark:bg-gray-800 rounded-full h-1.5 overflow-hidden">
-                        <div class="bg-gradient-to-r from-blue-500 to-indigo-500 h-1.5 rounded-full" style="width: {{ 100 - ($this->userBudget?->percentage_used ?? 3.4) }}%"></div>
+                        <div class="bg-gradient-to-r from-blue-500 to-indigo-500 h-1.5 rounded-full" style="width: {{ 100 - ($this->budgetSummary['percentage_used'] ?? 0) }}%"></div>
                     </div>
                 </div>
                 @endif
@@ -258,11 +258,11 @@
                 <div class="flex items-center justify-between">
                     <div class="flex items-center gap-2.5 min-w-0">
                         <div class="w-8 h-8 rounded-full bg-blue-600 text-white font-medium text-xs flex items-center justify-center flex-shrink-0 shadow-xs">
-                            {{ strtoupper(Auth::user()->name[0] ?? 'O') }}
+                            {{ strtoupper(Auth::user()?->name[0] ?? 'O') }}
                         </div>
                         <div class="min-w-0 flex-1">
-                            <p class="text-xs font-semibold truncate text-gray-900 dark:text-gray-100">{{ Auth::user()->name }}</p>
-                            <span class="text-[10px] text-gray-400 capitalize">{{ Auth::user()->role ?? 'Officer' }}</span>
+                            <p class="text-xs font-semibold truncate text-gray-900 dark:text-gray-100">{{ Auth::user()?->name ?? '' }}</p>
+                            <span class="text-[10px] text-gray-400 capitalize">{{ Auth::user()?->role ?? 'Officer' }}</span>
                         </div>
                     </div>
 
@@ -346,7 +346,7 @@
             <!-- Right Telemetry & Status Badges -->
             <div class="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
                 <!-- Model Tier Selector Pill -->
-                @if (! Auth::user()->isAdmin())
+                @if (! (Auth::user()?->isAdmin() ?? false))
                 <div class="inline-flex items-center gap-1.5 px-2 sm:px-3 py-1 rounded-full text-xs font-medium bg-gray-100 dark:bg-[#1e1f20] text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-800">
                     <span class="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse"></span>
                     <span class="hidden sm:inline">Gemini 2.5 Flash</span>
@@ -355,7 +355,7 @@
 
                 <!-- Remaining Quota (Hidden on very narrow mobile, visible from sm up) -->
                 <div class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-                    <span>{{ number_format($this->userBudget?->available_tokens ?? 241580) }} tokens</span>
+                    <span>{{ number_format($this->budgetSummary['available_tokens'] ?? 0) }} tokens</span>
                 </div>
                 @endif
 
@@ -381,9 +381,9 @@
             @php($allowedViews = ['consultation', 'approvals', 'corpus', 'usage', 'document-upload', 'home'])
             @php($resolvedView = in_array($activeView, $allowedViews, true) ? $activeView : 'consultation')
 
-            @if ($resolvedView === 'home' && Auth::user()->isAdmin())
+            @if ($resolvedView === 'home' && Auth::user()?->isAdmin() ?? false)
                 @include('livewire.copilot.home')
-            @elseif ($resolvedView === 'document-upload' && Auth::user()->isAdmin())
+            @elseif ($resolvedView === 'document-upload' && Auth::user()?->isAdmin() ?? false)
                 <livewire:document-upload />
             @elseif ($resolvedView === 'document-upload' || $resolvedView === 'home')
                 @include('livewire.copilot.consultation')

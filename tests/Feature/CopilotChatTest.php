@@ -443,4 +443,204 @@ class CopilotChatTest extends TestCase
             ->set('activeView', 'bogus')
             ->assertSet('activeView', 'consultation');
     }
+
+    public function test_authenticated_officer_sees_budget_summary_values(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 10000,
+            'reserved_tokens' => 2000,
+        ]);
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+
+        $summary = $component->budgetSummary;
+        $this->assertNotNull($summary);
+        $this->assertSame(250000, $summary['budget_limit']);
+        $this->assertSame(10000, $summary['consumed_tokens']);
+        $this->assertSame(2000, $summary['reserved_tokens']);
+        $this->assertSame(238000, $summary['available_tokens']);
+        $this->assertSame(4.0, $summary['percentage_used']);
+    }
+
+    public function test_sidebar_topbar_and_usage_show_same_available_tokens(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 5000,
+            'reserved_tokens' => 1000,
+        ]);
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+
+        $available = $component->budgetSummary['available_tokens'];
+
+        $component->assertSee(number_format($available) . ' left');
+        $component->assertSee(number_format($available) . ' tokens');
+
+        $component->set('activeView', 'usage');
+        $component->assertSee(number_format($available));
+    }
+
+    public function test_no_fake_values_in_rendered_ui(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 0,
+            'reserved_tokens' => 0,
+        ]);
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+
+        $component->assertDontSee('241,580');
+        $component->assertDontSee('96.6%');
+        $component->assertDontSee('78% / 22%');
+        $component->assertDontSee('$14.82');
+
+        $component->set('activeView', 'usage');
+        $component->assertDontSee('241,580');
+        $component->assertDontSee('96.6%');
+        $component->assertDontSee('78% / 22%');
+        $component->assertDontSee('$14.82');
+    }
+
+    public function test_budget_values_update_after_submit_situation(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 0,
+            'reserved_tokens' => 0,
+        ]);
+
+        $this->app->instance(RunWorkflow::class, new class($user->id) {
+            private int $userId;
+
+            public function __construct(int $userId)
+            {
+                $this->userId = $userId;
+            }
+
+            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                $budget = UserBudget::where('user_id', $this->userId)->first();
+                if ($budget !== null) {
+                    $budget->increment('consumed_tokens', 5000);
+                }
+
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
+                    responseText: 'draft',
+                    runId: $runId,
+                );
+            }
+        });
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+        $component->set('situationInput', 'Citizen needs a national ID replacement.')
+            ->call('submitSituation');
+
+        $summary = $component->budgetSummary;
+        $this->assertSame(5000, $summary['consumed_tokens']);
+        $this->assertSame(245000, $summary['available_tokens']);
+    }
+
+    public function test_budget_values_update_after_resume_clarification(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 0,
+            'reserved_tokens' => 0,
+        ]);
+
+        $this->app->instance(RunWorkflow::class, new class($user->id) {
+            private int $userId;
+
+            public function __construct(int $userId)
+            {
+                $this->userId = $userId;
+            }
+
+            public function resume(int $runId, int $userId, string $additionalInfo, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                $budget = UserBudget::where('user_id', $this->userId)->first();
+                if ($budget !== null) {
+                    $budget->increment('consumed_tokens', 3000);
+                }
+
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::NeedsInformation, WorkflowState::PendingApproval],
+                    responseText: 'updated',
+                    runId: $runId,
+                );
+            }
+        });
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+        $component->lastWorkflowRunId = 1;
+        $component->set('clarificationInput', 'Additional details about the case.')
+            ->call('resumeClarification');
+
+        $summary = $component->budgetSummary;
+        $this->assertSame(3000, $summary['consumed_tokens']);
+        $this->assertSame(247000, $summary['available_tokens']);
+    }
+
+    public function test_officer_cannot_see_another_officers_budget(): void
+    {
+        $user1 = $this->officer();
+        UserBudget::create([
+            'user_id' => $user1->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 1000,
+            'reserved_tokens' => 0,
+        ]);
+
+        $user2 = $this->officer();
+        UserBudget::create([
+            'user_id' => $user2->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 100000,
+            'consumed_tokens' => 500,
+            'reserved_tokens' => 0,
+        ]);
+
+        $component = Livewire::actingAs($user1)->test('copilot-chat');
+        $summary = $component->budgetSummary;
+        $this->assertSame(250000, $summary['budget_limit']);
+        $this->assertSame(1000, $summary['consumed_tokens']);
+        $this->assertSame(249000, $summary['available_tokens']);
+    }
+
+    public function test_guest_does_not_call_get_summary_or_create_budget(): void
+    {
+        $component = Livewire::test('copilot-chat');
+
+        $this->assertNull($component->budgetSummary);
+        $this->assertDatabaseCount('user_budgets', 0);
+    }
 }
