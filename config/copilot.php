@@ -11,4 +11,8 @@ return [
         'retry_multiplier' => (int) env('COPILOT_RETRY_MULTIPLIER', 2),
         'retry_max_ms' => (int) env('COPILOT_RETRY_MAX_MS', 5000),
     ],
+    'budget' => [
+        'monthly_token_limit' => (int) env('COPILOT_MONTHLY_TOKEN_LIMIT', 50000),
+        'token_estimation_safety_margin' => (int) env('COPILOT_TOKEN_ESTIMATION_SAFETY_MARGIN', 20),
+    ],
 ];
