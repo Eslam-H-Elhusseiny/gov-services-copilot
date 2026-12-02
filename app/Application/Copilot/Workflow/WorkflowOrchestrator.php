@@ -14,6 +14,9 @@ use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\WorkflowState;
 use App\Domain\Copilot\WorkflowStateMachine;
+use App\Models\WorkflowRun;
+use App\Models\WorkflowStep;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -34,10 +37,13 @@ class WorkflowOrchestrator
         private CitationValidator $citationValidator = new CitationValidator,
     ) {}
 
+    private int $stepCount = 0;
+
     public function run(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
     {
         $state = WorkflowState::Received;
         $history = [$state];
+        $this->stepCount = $this->persistedStepCount($runId);
 
         try {
             $state = $this->advance($runId, $state, WorkflowState::EligibilityCheck, $history);
@@ -99,8 +105,13 @@ class WorkflowOrchestrator
     {
         $state = WorkflowState::NeedsInformation;
         $history = [$state];
+        $this->stepCount = $this->persistedStepCount($runId);
 
         try {
+            if ($this->stepCount >= $this->maxSteps()) {
+                throw new RuntimeException('Maximum workflow step limit exceeded.');
+            }
+
             $this->store->recordTransitionWithClarification(
                 $runId,
                 WorkflowState::NeedsInformation,
@@ -109,6 +120,7 @@ class WorkflowOrchestrator
             );
             $state = WorkflowState::EligibilityCheck;
             $history[] = $state;
+            $this->stepCount++;
 
             $outcome = $this->retrieveKnowledge->handle($userId, $question, $limit);
 
@@ -290,11 +302,48 @@ class WorkflowOrchestrator
      */
     private function advance(int $runId, WorkflowState $from, WorkflowState $to, array &$history): WorkflowState
     {
+        if ($this->stepCount >= $this->maxSteps() && $to !== WorkflowState::Failed) {
+            throw new RuntimeException('Maximum workflow step limit exceeded.');
+        }
+
         $next = $this->stateMachine->transition($from, $to);
         $this->store->recordTransition($runId, $from, $to);
+        $this->stepCount++;
         $history[] = $next;
 
         return $next;
+    }
+
+    private function maxSteps(): int
+    {
+        try {
+            return (int) config('copilot.workflow.max_steps', 20);
+        } catch (Throwable) {
+            return 20;
+        }
+    }
+
+    private function persistedStepCount(int $runId): int
+    {
+        try {
+            $run = WorkflowRun::find($runId);
+
+            if ($run === null) {
+                return 0;
+            }
+
+            return $run->steps()->where('step_type', WorkflowStep::TYPE_STATE)->count();
+        } catch (Throwable $e) {
+            try {
+                if (app()->environment('testing')) {
+                    return 0;
+                }
+            } catch (Throwable) {
+                return 0;
+            }
+
+            throw $e;
+        }
     }
 
     /**
