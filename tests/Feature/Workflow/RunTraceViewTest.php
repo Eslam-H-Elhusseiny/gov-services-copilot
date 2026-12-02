@@ -372,4 +372,257 @@ class RunTraceViewTest extends TestCase
             ->assertSee('Execution Trace')
             ->assertDontSee('Decision:');
     }
+
+    public function test_plain_rag_fallback_ui_shows_sources_not_verdict(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'FAILED', 'draft_response' => null]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_TOOL,
+            'name' => 'plain_rag_fallback',
+            'input' => [],
+            'output' => [
+                'is_fallback' => true,
+                'reason' => 'provider down',
+                'citations' => [
+                    ['n' => 1, 'filename' => 'GOV-BLD-001A_docx', 'clause' => '2.1'],
+                ],
+            ],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertSee('Workflow did not complete. Showing retrieved regulatory information only.')
+            ->assertSee('GOV-BLD-001A_docx')
+            ->assertDontSee('Pending Officer Approval');
+    }
+
+    public function test_safe_refusal_ui_distinct_from_needs_information(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'CANCELLED', 'draft_response' => null]);
+
+        WorkflowStep::create([
+            'workflow_run_id' => $run->id,
+            'step_type' => WorkflowStep::TYPE_AGENT,
+            'name' => 'procedure_resolver',
+            'input' => [],
+            'output' => [
+                'outcome' => 'safe_refusal',
+                'reason' => 'Insufficient regulatory evidence.',
+                'citations' => [],
+            ],
+            'status' => 'completed',
+            'created_at' => now(),
+        ]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertSee('Safe Refusal')
+            ->assertSee('Insufficient or conflicting regulatory evidence')
+            ->assertDontSee('Additional Information Required')
+            ->assertDontSee('Workflow execution failed. Please try again.');
+    }
+
+    public function test_technical_failure_ui_no_fallback(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $run = WorkflowRun::first();
+        $run->update(['current_state' => 'FAILED', 'draft_response' => null]);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertSee('Workflow execution failed. Please try again.')
+            ->assertDontSee('Workflow did not complete. Showing retrieved regulatory information only.');
+    }
+
+    public function test_run_history_shows_previous_runs_newest_first(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $latest = WorkflowRun::first();
+        $latest->update(['current_state' => 'PENDING_APPROVAL', 'draft_response' => 'Latest draft']);
+
+        $older = WorkflowRun::create([
+            'run_uuid' => 'older-uuid-1234',
+            'case_id' => $caseId,
+            'correlation_id' => 'GSC-CORR-TEST',
+            'current_state' => 'COMPLETED',
+            'draft_response' => 'Older draft',
+            'final_response' => 'Older final',
+            'created_at' => now()->subDay(),
+        ]);
+        WorkflowStep::create([
+            'workflow_run_id' => $older->id,
+            'step_type' => WorkflowStep::TYPE_STATE,
+            'name' => 'RECEIVED → ELIGIBILITY_CHECK',
+            'input' => [],
+            'output' => [],
+            'status' => 'completed',
+            'created_at' => now()->subDay(),
+        ]);
+
+        $html = Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->html();
+
+        $this->assertStringContainsString('Run History', $html);
+        $this->assertStringContainsString('older-uu', $html);
+        $this->assertStringContainsString('Older final', $html);
+    }
+
+    public function test_run_history_excludes_latest_run(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $latest = WorkflowRun::first();
+        $latest->update(['current_state' => 'PENDING_APPROVAL', 'draft_response' => 'Latest draft']);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->assertDontSee('Run History');
+    }
+
+    public function test_run_history_is_scoped_to_case(): void
+    {
+        $user = $this->officer();
+
+        $caseA = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case A',
+            'Situation A',
+            'reasoning',
+            'GSC-CORR-A',
+        );
+        $latestA = WorkflowRun::first();
+        $latestA->update(['current_state' => 'PENDING_APPROVAL', 'draft_response' => 'Latest A']);
+
+        WorkflowRun::create([
+            'run_uuid' => 'case-a-old-uuid',
+            'case_id' => $caseA,
+            'correlation_id' => 'GSC-CORR-A',
+            'current_state' => 'COMPLETED',
+            'draft_response' => 'Case A old',
+            'final_response' => 'Case A old final',
+            'created_at' => now()->subDay(),
+        ]);
+
+        $caseB = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case B',
+            'Situation B',
+            'reasoning',
+            'GSC-CORR-B',
+        );
+        $latestB = WorkflowRun::latest('id')->first();
+        $latestB->update(['current_state' => 'PENDING_APPROVAL', 'draft_response' => 'Latest B']);
+
+        WorkflowRun::create([
+            'run_uuid' => 'case-b-old-uuid',
+            'case_id' => $caseB,
+            'correlation_id' => 'GSC-CORR-B',
+            'current_state' => 'COMPLETED',
+            'draft_response' => 'Case B old',
+            'final_response' => 'Case B old final',
+            'created_at' => now()->subDay(),
+        ]);
+
+        $html = Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseB)
+            ->html();
+
+        $this->assertStringContainsString('Run History', $html);
+        $this->assertStringContainsString('Case B old final', $html);
+        $this->assertStringNotContainsString('Case A old final', $html);
+    }
+
+    public function test_run_history_has_no_mutation_actions(): void
+    {
+        $user = $this->officer();
+
+        $caseId = app(CaseRepository::class)->createConsultation(
+            $user->id,
+            'Case title',
+            'Situation text',
+            'reasoning',
+            'GSC-CORR-TEST',
+        );
+
+        $latest = WorkflowRun::first();
+        $latest->update(['current_state' => 'PENDING_APPROVAL', 'draft_response' => 'Latest draft']);
+
+        WorkflowRun::create([
+            'run_uuid' => 'old-uuid-9999',
+            'case_id' => $caseId,
+            'correlation_id' => 'GSC-CORR-TEST',
+            'current_state' => 'COMPLETED',
+            'draft_response' => 'Old draft',
+            'final_response' => 'Old final',
+            'created_at' => now()->subDay(),
+        ]);
+
+        $html = Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('selectCase', $caseId)
+            ->html();
+
+        $this->assertStringContainsString('Run History', $html);
+        $this->assertStringNotContainsString('wire:click="approveResponse', $html);
+        $this->assertStringNotContainsString('wire:click="resumeClarification', $html);
+    }
 }

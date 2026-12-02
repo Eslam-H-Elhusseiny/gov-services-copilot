@@ -430,6 +430,8 @@
                                 </div>
 
                                 @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
+
+                                @include('livewire.copilot.partials.run-history', ['runs' => $this->activeCase->workflowRuns])
                             @else
                                 <div class="flex items-start gap-2">
                                     <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
