@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
+use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Answer\GenerateAnswer;
@@ -86,6 +88,20 @@ class AppServiceProvider extends ServiceProvider
                 ],
                 $orderedGroq,
                 $app->make(BudgetService::class),
+            );
+        });
+
+        $this->app->bind(EligibilityIdentifierAgent::class, function ($app) {
+            return new EligibilityIdentifierAgent(
+                $app->make(LlmProviderManager::class),
+                (string) $app['config']['copilot.llm.eligibility_model'],
+            );
+        });
+
+        $this->app->bind(ResponseDrafterAgent::class, function ($app) {
+            return new ResponseDrafterAgent(
+                $app->make(LlmProviderManager::class),
+                (string) $app['config']['copilot.llm.drafter_model'],
             );
         });
 

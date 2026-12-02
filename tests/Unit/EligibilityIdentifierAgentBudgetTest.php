@@ -212,4 +212,153 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
         $this->assertCount(1, $result['missing']);
         $this->assertCount(0, WorkflowTokenUsage::all());
     }
+
+    public function test_eligibility_agent_uses_injected_model(): void
+    {
+        config(['copilot.llm.max_retries' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public array $capturedModels = [];
+
+            public function __construct(private string $name) {}
+
+            public function name(): string
+            {
+                return $this->name;
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                $this->capturedModels[] = $request->model;
+
+                return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', $request->model, 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+        $agent = new EligibilityIdentifierAgent($manager, 'qwen/qwen3.8-27b');
+
+        $chunks = [
+            new RetrievedChunk(1, 'Some regulatory content here.', 1, 1, 'file.pdf', null, 'section', 'clause', 0.9, 1, ''),
+        ];
+
+        $case = ServiceCase::create([
+            'user_id' => $user->id,
+            'title' => 'Test Case',
+            'situation' => 'Test situation',
+            'status' => 'received',
+        ]);
+
+        $workflowRun = WorkflowRun::create([
+            'case_id' => $case->id,
+            'run_uuid' => (string) Str::uuid(),
+            'run_type' => 'officer',
+            'current_state' => 'RECEIVED',
+            'created_at' => now(),
+        ]);
+
+        $result = $agent->analyze('Do I qualify for this service?', $chunks, $user->id, $workflowRun->id);
+
+        $this->assertTrue($result['sufficient']);
+        $this->assertSame('qwen/qwen3.8-27b', $provider->capturedModels[0]);
+    }
+
+    public function test_eligibility_agent_model_reaches_provider_and_ledger(): void
+    {
+        config(['copilot.llm.max_retries' => 0]);
+
+        $user = User::factory()->create(['role' => 'officer']);
+        $budgetService = app(BudgetService::class);
+        $budgetService->getOrCreateCurrentBudget($user->id);
+
+        $provider = new class('groq') implements LlmProvider
+        {
+            public array $capturedModels = [];
+
+            public function __construct(private string $name) {}
+
+            public function name(): string
+            {
+                return $this->name;
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                $this->capturedModels[] = $request->model;
+
+                return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', $request->model, 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            {
+                return $this->generate($request);
+            }
+
+            public function cancel(string $requestId): void {}
+        };
+
+        $manager = new LlmProviderManager([$provider], 'groq', 'gemini', [], [], $budgetService);
+        $agent = new EligibilityIdentifierAgent($manager, 'qwen/qwen3.8-27b');
+
+        $chunks = [
+            new RetrievedChunk(1, 'Some regulatory content here.', 1, 1, 'file.pdf', null, 'section', 'clause', 0.9, 1, ''),
+        ];
+
+        $case = ServiceCase::create([
+            'user_id' => $user->id,
+            'title' => 'Test Case',
+            'situation' => 'Test situation',
+            'status' => 'received',
+        ]);
+
+        $workflowRun = WorkflowRun::create([
+            'case_id' => $case->id,
+            'run_uuid' => (string) Str::uuid(),
+            'run_type' => 'officer',
+            'current_state' => 'RECEIVED',
+            'created_at' => now(),
+        ]);
+
+        $agent->analyze('Do I qualify for this service?', $chunks, $user->id, $workflowRun->id);
+
+        // Model reaches provider
+        $this->assertSame('qwen/qwen3.8-27b', $provider->capturedModels[0]);
+
+        // Ledger records the agent's model
+        $ledger = WorkflowTokenUsage::where('user_id', $user->id)->first();
+        $this->assertNotNull($ledger);
+        $this->assertSame('qwen/qwen3.8-27b', $ledger->model);
+    }
 }

@@ -34,7 +34,7 @@ TXT;
 
     public function __construct(
         private LlmProviderManager $llm,
-        private string $defaultModel = '',
+        private string $defaultModel,
     ) {}
 
     /**

@@ -55,6 +55,13 @@ final class LlmProviderManager
             ? $this->attempts
             : [['provider' => $this->default, 'model' => $this->models[$this->default] ?? null, 'max_tokens' => null]];
 
+        // Reorder Groq attempts so the requested model is tried first.
+        // The requested model only influences Groq attempt ordering; it never
+        // overrides Gemini's provider-configured model on fallback.
+        if ($request->model !== '' && $this->isConfiguredGroqModel($request->model)) {
+            $attempts = $this->reorderGroqAttempts($attempts, $request->model);
+        }
+
         foreach ($attempts as $attempt) {
             $provider = $this->resolve($attempt['provider'] ?? $this->default);
             $lastProvider = $provider->name();
@@ -293,6 +300,37 @@ final class LlmProviderManager
         $outputTokens = $request->maxTokens ?? 0;
 
         return $inputTokens + $outputTokens;
+    }
+
+    private function isConfiguredGroqModel(string $model): bool
+    {
+        foreach ($this->attempts as $attempt) {
+            if (($attempt['provider'] ?? null) === 'groq' && ($attempt['model'] ?? null) === $model) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function reorderGroqAttempts(array $attempts, string $preferredModel): array
+    {
+        $preferred = null;
+        $others = [];
+
+        foreach ($attempts as $attempt) {
+            if (($attempt['provider'] ?? null) === 'groq' && ($attempt['model'] ?? null) === $preferredModel && $preferred === null) {
+                $preferred = $attempt;
+            } else {
+                $others[] = $attempt;
+            }
+        }
+
+        if ($preferred !== null) {
+            return array_merge([$preferred], $others);
+        }
+
+        return $attempts;
     }
 
     private function resolve(string $name): LlmProvider
