@@ -3,12 +3,16 @@
 namespace App\Application\Copilot;
 
 use App\Application\Copilot\Contracts\CaseRepository;
+use App\Application\Copilot\Tools\SubmitOfficialResponseTool;
 use App\Domain\Copilot\WorkflowState;
 use RuntimeException;
 
 final class ApproveResponse
 {
-    public function __construct(private CaseRepository $cases) {}
+    public function __construct(
+        private CaseRepository $cases,
+        private SubmitOfficialResponseTool $submitTool,
+    ) {}
 
     public function handle(int $runId, int $officerId, ?string $editedContent = null): void
     {
@@ -18,10 +22,12 @@ final class ApproveResponse
             throw new RuntimeException('Workflow run not found or not authorized for this officer.');
         }
 
-        if ($run['state'] !== WorkflowState::PendingApproval) {
-            throw new RuntimeException('Only workflow runs pending approval can be approved.');
+        if ($run['state'] === WorkflowState::PendingApproval) {
+            $this->cases->approveRun($runId, $officerId, $editedContent);
+        } elseif ($run['state'] !== WorkflowState::Approved) {
+            throw new RuntimeException('Only workflow runs pending approval or approved can be processed.');
         }
 
-        $this->cases->approveRun($runId, $officerId, $editedContent);
+        $this->submitTool->execute($officerId, ['run_id' => $runId]);
     }
 }

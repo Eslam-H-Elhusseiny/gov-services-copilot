@@ -37,6 +37,14 @@ interface CaseRepository
         ?string $editedContent
     ): void;
 
+    /**
+     * Atomically submit an approved response: requires the run to be in
+     * WorkflowState::Approved with a persisted Approval, derives the content
+     * from Approval.approved_content, transitions to Completed, and records
+     * the submission audit. Rejects unauthorized/duplicate submissions.
+     */
+    public function submitApprovedResponse(int $runId, int $officerId): void;
+
     public function rejectRun(
         int $runId,
         int $officerId,

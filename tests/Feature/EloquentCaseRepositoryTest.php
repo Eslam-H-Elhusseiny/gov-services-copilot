@@ -134,8 +134,8 @@ class EloquentCaseRepositoryTest extends TestCase
 
         $run = WorkflowRun::find($runId);
         $this->assertSame(WorkflowState::Approved->value, $run->current_state);
-        $this->assertSame('Original draft', $run->final_response);
-        $this->assertNotNull($run->completed_at);
+        $this->assertNull($run->final_response);
+        $this->assertNull($run->completed_at);
         $this->assertSame('approved', ServiceCase::find($caseId)->status);
 
         $this->assertDatabaseHas('approvals', [
@@ -153,7 +153,7 @@ class EloquentCaseRepositoryTest extends TestCase
         $this->repo()->approveRun($runId, $user->id, 'Edited draft');
 
         $run = WorkflowRun::find($runId);
-        $this->assertSame('Edited draft', $run->final_response);
+        $this->assertNull($run->final_response);
 
         $this->assertDatabaseHas('approvals', [
             'workflow_run_id' => $runId,

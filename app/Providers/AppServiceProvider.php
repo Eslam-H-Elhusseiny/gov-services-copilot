@@ -2,9 +2,11 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Answer\GenerateAnswer;
 use App\Application\Copilot\Contracts\CaseRepository;
+use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Document\IngestDocument;
 use App\Application\Copilot\Llm\LlmProviderManager;
@@ -20,6 +22,7 @@ use App\Infrastructure\Copilot\Document\EloquentDocumentRepository;
 use App\Infrastructure\Copilot\Document\PdfDocumentParser;
 use App\Infrastructure\Copilot\Document\RoutingDocumentParser;
 use App\Infrastructure\Copilot\EloquentCaseRepository;
+use App\Infrastructure\Copilot\EloquentWorkflowRunStore;
 use App\Infrastructure\Copilot\Embedding\GeminiEmbeddingProvider;
 use App\Infrastructure\Copilot\Llm\GeminiProvider;
 use App\Infrastructure\Copilot\Llm\GroqProvider;
@@ -41,6 +44,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(CaseRepository::class, EloquentCaseRepository::class);
+        $this->app->bind(WorkflowRunStore::class, EloquentWorkflowRunStore::class);
 
         $this->app->singleton(GroqProvider::class, fn ($app) => new GroqProvider($app['config']['ai.providers.groq']));
         $this->app->singleton(GeminiProvider::class, fn ($app) => new GeminiProvider($app['config']['ai.providers.gemini']));
@@ -117,6 +121,7 @@ class AppServiceProvider extends ServiceProvider
                 $app->make(LlmProviderManager::class),
                 new EvidenceAssessor,
                 (string) $app['config']['ai.default_model'],
+                $app->make(CitationValidator::class),
             );
         });
     }

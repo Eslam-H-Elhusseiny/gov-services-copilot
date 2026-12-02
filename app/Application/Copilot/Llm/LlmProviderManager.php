@@ -56,15 +56,12 @@ final class LlmProviderManager
             $attemptRequest = $this->withModel($request, $model);
 
             try {
-                $response = $provider->generate($attemptRequest);
+                $response = $this->generateWithRetry($provider, $attemptRequest, $log);
 
-                $log[] = ['provider' => $provider->name(), 'model' => $attemptRequest->model, 'status' => 'success', 'retryable' => false];
                 $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => $provider->name(), 'success_model' => $attemptRequest->model, 'fallback_used' => false];
 
                 return $response;
             } catch (LlmProviderException $exception) {
-                $log[] = ['provider' => $provider->name(), 'model' => $attemptRequest->model, 'status' => $exception->statusCode, 'retryable' => $exception->retryable];
-
                 if (! $exception->retryable) {
                     $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => null, 'success_model' => null, 'fallback_used' => false];
 
@@ -88,18 +85,73 @@ final class LlmProviderManager
         ];
 
         try {
-            $response = $fallback->generate($fallbackRequest);
+            $response = $this->generateWithRetry($fallback, $fallbackRequest, $log);
 
-            $log[] = ['provider' => $fallback->name(), 'model' => $fallbackRequest->model, 'status' => 'success', 'retryable' => false];
             $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => $fallback->name(), 'success_model' => $fallbackRequest->model, 'fallback_used' => true];
 
             return $response;
         } catch (LlmProviderException $exception) {
-            $log[] = ['provider' => $fallback->name(), 'model' => $fallbackRequest->model, 'status' => $exception->statusCode, 'retryable' => $exception->retryable];
             $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => null, 'success_model' => null, 'fallback_used' => true];
 
             throw $exception;
         }
+    }
+
+    private function generateWithRetry(LlmProvider $provider, LlmRequest $request, array &$log): LlmResponse
+    {
+        $config = $this->retryConfig();
+        $maxRetries = $config['max_retries'];
+        $retryNumber = 0;
+
+        while (true) {
+            try {
+                $response = $provider->generate($request);
+
+                $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => 'success', 'retryable' => false];
+
+                return $response;
+            } catch (LlmProviderException $exception) {
+                $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => $exception->statusCode, 'retryable' => $exception->retryable];
+
+                if (! $exception->retryable || $retryNumber >= $maxRetries) {
+                    throw $exception;
+                }
+
+                $delayMs = $this->backoffMs($retryNumber, $config);
+
+                if ($delayMs > 0) {
+                    usleep($delayMs * 1000);
+                }
+
+                $retryNumber++;
+            }
+        }
+    }
+
+    private function retryConfig(): array
+    {
+        try {
+            return [
+                'max_retries' => (int) config('copilot.llm.max_retries', 2),
+                'retry_initial_ms' => (int) config('copilot.llm.retry_initial_ms', 500),
+                'retry_multiplier' => (int) config('copilot.llm.retry_multiplier', 2),
+                'retry_max_ms' => (int) config('copilot.llm.retry_max_ms', 5000),
+            ];
+        } catch (\Throwable) {
+            return [
+                'max_retries' => 2,
+                'retry_initial_ms' => 500,
+                'retry_multiplier' => 2,
+                'retry_max_ms' => 5000,
+            ];
+        }
+    }
+
+    private function backoffMs(int $retryNumber, array $config): int
+    {
+        $delay = (int) ($config['retry_initial_ms'] * ($config['retry_multiplier'] ** $retryNumber));
+
+        return min($delay, (int) $config['retry_max_ms']);
     }
 
     private function withModel(LlmRequest $request, ?string $model): LlmRequest

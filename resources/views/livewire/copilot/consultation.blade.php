@@ -8,7 +8,9 @@
                                     <div class="flex items-center gap-2 mb-1">
                                         <span class="text-xs font-mono text-gray-400 dark:text-gray-500">CASE #{{ str_pad($this->activeCase->id, 4, '0', STR_PAD_LEFT) }}</span>
                                         <span class="text-gray-300 dark:text-gray-700">•</span>
-                                        @if ($this->activeCase->status === 'approved')
+                                        @if ($this->activeCase->status === 'completed')
+                                            <x-badge variant="success" size="sm" dot>Completed</x-badge>
+                                        @elseif ($this->activeCase->status === 'approved')
                                             <x-badge variant="success" size="sm" dot>Approved</x-badge>
                                         @elseif ($this->activeCase->status === 'rejected')
                                             <x-badge variant="danger" size="sm">Rejected</x-badge>
@@ -208,7 +210,7 @@
                                                                     </x-button>
                                                                 </div>
                                                             </div>
-                                                        @elseif ($run->current_state === 'APPROVED')
+                                                        @elseif ($run->current_state === 'COMPLETED' || $run->current_state === 'APPROVED')
                                                             <div class="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-between">
                                                                 <div class="flex items-center gap-2.5">
                                                                     <div class="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
@@ -352,19 +354,99 @@
                                 <x-alert type="warning">The retrieved evidence is insufficient for this query.</x-alert>
                             @endif
 
-                            <!-- Static assistant placeholder (no AI answer) -->
-                            <div class="flex items-start gap-2">
-                                <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
-                                <div class="p-3 rounded-2xl rounded-tl-md border text-xs" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
-                                    AI response will be available after Agents implementation.
+                            <!-- Persisted workflow result -->
+                            @php
+                                $latestRun = $this->activeCase->workflowRuns->first();
+                                $safeRefusalStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['outcome'] ?? null) === 'safe_refusal');
+                                $fallbackStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['is_fallback'] ?? false) === true);
+                            @endphp
+                            @if ($latestRun)
+                                <div class="flex items-start gap-2">
+                                    <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
+                                    <div class="flex-1 min-w-0 p-3 rounded-2xl rounded-tl-md border text-xs space-y-2" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        @if ($latestRun->current_state === 'PENDING_APPROVAL')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Pending Officer Approval</div>
+                                            <div class="whitespace-pre-wrap">{{ $latestRun->draft_response }}</div>
+                                        @elseif ($latestRun->current_state === 'COMPLETED')
+                                            <div class="font-semibold text-emerald-700 dark:text-emerald-400">Official Response Submitted</div>
+                                            <div class="whitespace-pre-wrap">{{ $latestRun->final_response }}</div>
+                                        @elseif ($latestRun->current_state === 'NEEDS_INFORMATION')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Additional Information Required</div>
+                                            @php
+                                                $missingStep = $latestRun->steps->last(fn ($s) => is_array($s->output) && isset($s->output['missing']));
+                                                $missingItems = is_array($missingStep?->output['missing'] ?? null) ? $missingStep->output['missing'] : [];
+                                                $reasonStep = $latestRun->steps->last(fn ($s) => is_array($s->output) && isset($s->output['reason']));
+                                                $clarificationSteps = $latestRun->steps->filter(fn ($s) => $s->name === 'officer_clarification')->values();
+                                            @endphp
+                                            @if (! empty($missingItems))
+                                                <ul class="list-disc pl-4 space-y-1">
+                                                    @foreach ($missingItems as $item)
+                                                        <li>{{ $item }}</li>
+                                                    @endforeach
+                                                </ul>
+                                            @elseif ($reasonStep)
+                                                <div>{{ $reasonStep->output['reason'] }}</div>
+                                            @endif
+
+                                            @if ($clarificationSteps->isNotEmpty())
+                                                <div class="mt-2 rounded-xl border border-emerald-200/70 dark:border-emerald-800/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-3 space-y-1">
+                                                    <div class="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your previous answer was saved.</div>
+                                                    <div class="text-xs font-semibold text-gray-700 dark:text-gray-300">Previously provided</div>
+                                                    <ol class="list-decimal pl-5 space-y-1 text-xs text-gray-600 dark:text-gray-400">
+                                                        @foreach ($clarificationSteps as $clarification)
+                                                            <li>{{ $clarification->output['additional_information'] ?? '' }}</li>
+                                                        @endforeach
+                                                    </ol>
+                                                </div>
+                                            @endif
+
+                                            <div class="mt-3 space-y-2">
+                                                <textarea
+                                                    wire:model="clarificationInput"
+                                                    rows="3"
+                                                    placeholder="Provide the additional information requested..."
+                                                    class="w-full rounded-2xl p-3 text-xs sm:text-sm bg-gray-50 dark:bg-[#141414] border border-gray-200 dark:border-gray-800 text-gray-800 dark:text-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                                                ></textarea>
+                                                <x-button variant="primary" size="sm" wire:click="resumeClarification" wire:loading.attr="disabled">
+                                                    Resume Workflow
+                                                </x-button>
+                                            </div>
+                                        @elseif ($latestRun->current_state === 'CANCELLED' && $safeRefusalStep)
+                                            <div class="font-semibold text-rose-700 dark:text-rose-400">Safe Refusal</div>
+                                            <div>Insufficient or conflicting regulatory evidence; no generated response available.</div>
+                                        @elseif ($latestRun->current_state === 'CANCELLED')
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">Cancelled</div>
+                                        @elseif ($latestRun->current_state === 'FAILED' && $fallbackStep)
+                                            <div class="font-semibold text-amber-700 dark:text-amber-400">Workflow did not complete. Showing retrieved regulatory information only.</div>
+                                            @foreach (($fallbackStep->output['citations'] ?? []) as $citation)
+                                                <div class="text-[11px]">{{ $citation['filename'] ?? '' }} @if(!empty($citation['clause']))· {{ $citation['clause'] }}@endif</div>
+                                            @endforeach
+                                        @elseif ($latestRun->current_state === 'FAILED')
+                                            <div class="font-semibold text-rose-700 dark:text-rose-400">Workflow execution failed. Please try again.</div>
+                                        @else
+                                            <div class="font-semibold text-gray-900 dark:text-gray-100">{{ $latestRun->current_state }}</div>
+                                        @endif
+                                    </div>
                                 </div>
-                            </div>
+
+                                @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
+
+                                @include('livewire.copilot.partials.run-history', ['runs' => $this->activeCase->workflowRuns])
+                            @else
+                                <div class="flex items-start gap-2">
+                                    <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
+                                    <div class="p-3 rounded-2xl rounded-tl-md border text-xs" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        AI response will be available after Agents implementation.
+                                    </div>
+                                </div>
+                            @endif
                         @endif
                     </div>
                 </div>
                 </div>
 
-                <!-- Floating / Anchored Prompt Input Area -->
+                <!-- Floating / Anchored Prompt Input Area (New Consultation only) -->
+                @if (! $this->activeCase)
                 <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/95 to-transparent dark:from-[#131314] dark:via-[#131314]/95 dark:to-transparent pt-4 sm:pt-6 pb-3 sm:pb-6 px-3 sm:px-6 lg:px-8 pointer-events-none">
                     <div class="max-w-4xl mx-auto pointer-events-auto">
                         <form wire:submit.prevent="submitSituation" class="relative">
@@ -421,4 +503,5 @@
                         </form>
                     </div>
                 </div>
+                @endif
 

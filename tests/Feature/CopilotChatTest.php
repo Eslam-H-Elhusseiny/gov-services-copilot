@@ -3,7 +3,10 @@
 namespace Tests\Feature;
 
 use App\Application\Copilot\Contracts\CaseRepository;
+use App\Application\Copilot\Workflow\RunWorkflow;
+use App\Application\Copilot\Workflow\WorkflowResult;
 use App\Domain\Copilot\WorkflowState;
+use App\Models\Approval;
 use App\Models\ServiceCase;
 use App\Models\User;
 use App\Models\UserBudget;
@@ -74,6 +77,20 @@ class CopilotChatTest extends TestCase
     {
         $user = $this->officer();
 
+        $fake = new class
+        {
+            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
+                    responseText: 'draft',
+                    runId: 1,
+                );
+            }
+        };
+        $this->app->instance(RunWorkflow::class, $fake);
+
         Livewire::actingAs($user)
             ->test('copilot-chat')
             ->set('situationInput', 'Citizen lost the national ID and needs a replacement.')
@@ -92,6 +109,43 @@ class CopilotChatTest extends TestCase
         $this->assertNull($run->draft_response);
         $this->assertNull($run->started_at);
         $this->assertNull($run->completed_at);
+    }
+
+    public function test_duplicate_approval_is_prevented(): void
+    {
+        $user = $this->officer();
+        ['run_id' => $runId, 'case_id' => $caseId] = $this->pendingRun($user, 'Original draft');
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('approveResponse', $runId)
+            ->assertDispatched('toast');
+
+        $this->assertSame(WorkflowState::Completed->value, WorkflowRun::find($runId)->current_state);
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->call('approveResponse', $runId)
+            ->assertDispatched('toast');
+
+        $this->assertSame(1, Approval::where('workflow_run_id', $runId)->count());
+        $this->assertSame('completed', ServiceCase::find($caseId)->status);
+    }
+
+    public function test_rejection_does_not_persist_final_response(): void
+    {
+        $user = $this->officer();
+        ['run_id' => $runId] = $this->pendingRun($user, 'Original draft');
+
+        Livewire::actingAs($user)
+            ->test('copilot-chat')
+            ->set('rejectingRunId', $runId)
+            ->set('rejectionComment', 'Conflicting statutory provision')
+            ->call('submitRejection')
+            ->assertDispatched('toast');
+
+        $this->assertNull(WorkflowRun::find($runId)->final_response);
+        $this->assertSame(WorkflowState::Rejected->value, WorkflowRun::find($runId)->current_state);
     }
 
     public function test_officer_can_switch_cases_and_start_new_query(): void
@@ -255,8 +309,9 @@ class CopilotChatTest extends TestCase
             ->call('approveResponse', $runId)
             ->assertDispatched('toast');
 
-        $this->assertSame(WorkflowState::Approved->value, WorkflowRun::find($runId)->current_state);
-        $this->assertSame('approved', ServiceCase::find($caseId)->status);
+        $this->assertSame(WorkflowState::Completed->value, WorkflowRun::find($runId)->current_state);
+        $this->assertSame('Original draft', WorkflowRun::find($runId)->final_response);
+        $this->assertSame('completed', ServiceCase::find($caseId)->status);
         $this->assertDatabaseHas('approvals', [
             'workflow_run_id' => $runId,
             'officer_id' => $user->id,
