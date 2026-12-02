@@ -204,6 +204,8 @@ class ProviderArchitectureTest extends TestCase
 
     public function test_retryable_failure_triggers_fallback_once(): void
     {
+        config(['copilot.llm.max_retries' => 0]);
+
         Http::fake([
             'api.groq.com/*' => Http::response(['error' => 'boom'], 500),
             'generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => 'ok']]], 'finishReason' => 'STOP']]], 200),

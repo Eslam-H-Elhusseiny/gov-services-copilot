@@ -9,11 +9,17 @@ use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
-use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use Tests\TestCase;
 
 class LlmProviderManagerFallbackTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['copilot.llm.max_retries' => 0]);
+    }
+
     private function request(): LlmRequest
     {
         return new LlmRequest('placeholder', [new LlmMessage('user', 'hi')], [], null, 0.0, 1024);
