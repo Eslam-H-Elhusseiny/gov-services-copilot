@@ -8,6 +8,10 @@ final readonly class LlmRequest
      * @param  array<int, LlmMessage>  $messages
      * @param  array<int, LlmTool>  $tools
      * @param  array<string, mixed>|null  $responseSchema
+     * @param  int|null  $userId  Owning user for budget enforcement.
+     * @param  int|null  $workflowRunId  Workflow run for ledger attribution.
+     * @param  string|null  $step  Workflow step name for ledger attribution.
+     * @param  int  $attemptNumber  Sequential attempt number across retries/fallback.
      */
     public function __construct(
         public string $model,
@@ -16,5 +20,9 @@ final readonly class LlmRequest
         public ?array $responseSchema = null,
         public ?float $temperature = null,
         public ?int $maxTokens = null,
+        public ?int $userId = null,
+        public ?int $workflowRunId = null,
+        public ?string $step = null,
+        public int $attemptNumber = 0,
     ) {}
 }

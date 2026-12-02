@@ -2,10 +2,14 @@
 
 namespace App\Application\Copilot\Llm;
 
+use App\Application\Copilot\Budget\BudgetService;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
+use App\Models\UserBudget;
+use App\Models\WorkflowTokenUsage;
 
 final class LlmProviderManager
 {
@@ -34,6 +38,7 @@ final class LlmProviderManager
         private string $fallback,
         private array $models = [],
         private array $attempts = [],
+        private ?BudgetService $budgetService = null,
     ) {}
 
     public function generate(LlmRequest $request): LlmResponse
@@ -44,6 +49,7 @@ final class LlmProviderManager
         $log = [];
         $lastRetryable = null;
         $lastProvider = null;
+        $attemptCounter = 0;
 
         $attempts = $this->attempts !== []
             ? $this->attempts
@@ -56,7 +62,7 @@ final class LlmProviderManager
             $attemptRequest = $this->withModel($request, $model);
 
             try {
-                $response = $this->generateWithRetry($provider, $attemptRequest, $log);
+                $response = $this->generateWithRetry($provider, $attemptRequest, $log, $attemptCounter);
 
                 $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => $provider->name(), 'success_model' => $attemptRequest->model, 'fallback_used' => false];
 
@@ -85,7 +91,7 @@ final class LlmProviderManager
         ];
 
         try {
-            $response = $this->generateWithRetry($fallback, $fallbackRequest, $log);
+            $response = $this->generateWithRetry($fallback, $fallbackRequest, $log, $attemptCounter);
 
             $this->lastDiagnostics = ['attempts' => $log, 'success_provider' => $fallback->name(), 'success_model' => $fallbackRequest->model, 'fallback_used' => true];
 
@@ -97,20 +103,45 @@ final class LlmProviderManager
         }
     }
 
-    private function generateWithRetry(LlmProvider $provider, LlmRequest $request, array &$log): LlmResponse
+    private function generateWithRetry(LlmProvider $provider, LlmRequest $request, array &$log, int &$attemptCounter): LlmResponse
     {
         $config = $this->retryConfig();
         $maxRetries = $config['max_retries'];
         $retryNumber = 0;
 
         while (true) {
+            $ledger = $this->maybeReserve($provider, $request, $attemptCounter);
+
             try {
                 $response = $provider->generate($request);
+
+                if ($ledger !== null) {
+                    if ($response->usage !== null) {
+                        $this->budgetService?->reconcile(
+                            $ledger->id,
+                            $response->usage->inputTokens ?? 0,
+                            $response->usage->outputTokens ?? 0,
+                            'completed',
+                        );
+                    } else {
+                        // Provider responded but did not report usage;
+                        // conservatively count the full reservation as consumed.
+                        $this->budgetService?->markUnknown($ledger->id);
+                    }
+                }
 
                 $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => 'success', 'retryable' => false];
 
                 return $response;
             } catch (LlmProviderException $exception) {
+                if ($ledger !== null) {
+                    // A retryable failure (e.g. network timeout, 429, >=500)
+                    // may have been processed by the provider before failing.
+                    // Treat it conservatively as possibly consumed rather than
+                    // definitely unsent, to protect the hard budget cut-off.
+                    $this->budgetService?->markUnknown($ledger->id);
+                }
+
                 $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => $exception->statusCode, 'retryable' => $exception->retryable];
 
                 if (! $exception->retryable || $retryNumber >= $maxRetries) {
@@ -124,6 +155,15 @@ final class LlmProviderManager
                 }
 
                 $retryNumber++;
+            } catch (\Throwable $exception) {
+                // Any unexpected exception type: mark the reservation unknown
+                // so tokens are not stranded in `reserved` status, then
+                // rethrow to preserve original behavior.
+                if ($ledger !== null) {
+                    $this->budgetService?->markUnknown($ledger->id);
+                }
+
+                throw $exception;
             }
         }
     }
@@ -169,7 +209,90 @@ final class LlmProviderManager
             $request->responseSchema,
             $request->temperature,
             $request->maxTokens,
+            $request->userId,
+            $request->workflowRunId,
+            $request->step,
+            $request->attemptNumber,
         );
+    }
+
+    /**
+     * Reserve estimated tokens for the next provider attempt before the call.
+     *
+     * Returns null when no budget service is configured or when the request
+     * carries no user context. Returns the ledger record when reserved.
+     *
+     * @throws BudgetExceededException when the hard cut-off is reached.
+     */
+    private function maybeReserve(LlmProvider $provider, LlmRequest $request, int &$attemptCounter): ?WorkflowTokenUsage
+    {
+        if ($this->budgetService === null || $request->userId === null || $request->userId <= 0) {
+            return null;
+        }
+
+        $attemptCounter++;
+        $estimated = $this->estimateInputTokens($request);
+
+        $ledger = $this->budgetService->reserve(
+            $request->userId,
+            $estimated,
+            [
+                'workflow_run_id' => $request->workflowRunId,
+                'step' => $request->step,
+                'provider' => $provider->name(),
+                'model' => $request->model,
+                'attempt_number' => $attemptCounter,
+            ],
+        );
+
+        if ($ledger === null) {
+            $budget = UserBudget::getOrCreateCurrentPeriod($request->userId);
+
+            throw new BudgetExceededException(
+                $provider->name(),
+                'Monthly token budget exhausted. Hard cut-off enforced.',
+                (int) $budget->getAvailableTokensAttribute(),
+            );
+        }
+
+        return $ledger;
+    }
+
+    /**
+     * Estimate tokens for a provider request conservatively.
+     *
+     * Formula:
+     *   ceil((input chars / 4) * (1 + safety_margin / 100)) + maxTokens
+     *
+     * Counts all message content (system and user) and tool definitions
+     * when present. Adds the configured maxTokens as an output allowance.
+     * Applies a configurable safety margin on the input side only.
+     *
+     * This is a heuristic, not an exact tokenizer. It cannot mathematically
+     * guarantee exact provider billing.
+     */
+    private function estimateInputTokens(LlmRequest $request): int
+    {
+        $chars = 0;
+
+        foreach ($request->messages as $message) {
+            $chars += strlen((string) $message->content);
+        }
+
+        $toolChars = 0;
+
+        foreach ($request->tools as $tool) {
+            $toolChars += strlen((string) json_encode($tool));
+        }
+
+        $inputChars = $chars + $toolChars;
+
+        $safetyMargin = (int) config('copilot.budget.token_estimation_safety_margin', 20);
+        $inputTokens = max(1, (int) ceil(($inputChars / 4) * (1 + $safetyMargin / 100)));
+
+        $outputTokens = $request->maxTokens ?? 0;
+
+        return $inputTokens + $outputTokens;
     }
 
     private function resolve(string $name): LlmProvider

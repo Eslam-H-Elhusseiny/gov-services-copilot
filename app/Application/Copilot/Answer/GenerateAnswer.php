@@ -103,7 +103,7 @@ TXT;
             );
         }
 
-        $llmRequest = $this->buildRequest($request->question, $chunks);
+        $llmRequest = $this->buildRequest($request->question, $chunks, $request->userId);
         $requestDiagnostics = [
             'system' => self::SYSTEM_PROMPT,
             'user' => $llmRequest->messages[1]->content,
@@ -227,7 +227,7 @@ TXT;
     /**
      * @param  array<int, RetrievedChunk>  $chunks
      */
-    private function buildRequest(string $question, array $chunks): LlmRequest
+    private function buildRequest(string $question, array $chunks, int $userId = 0): LlmRequest
     {
         $blocks = '';
 
@@ -251,6 +251,10 @@ TXT;
             null,
             0.0,
             1024,
+            $userId > 0 ? $userId : null,
+            null,
+            'generate_answer',
+            1,
         );
     }
 

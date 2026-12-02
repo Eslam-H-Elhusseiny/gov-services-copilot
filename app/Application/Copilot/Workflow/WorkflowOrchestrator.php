@@ -8,6 +8,7 @@ use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\AnswerStatus;
 use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
+use App\Application\Copilot\Budget\BudgetExceededException;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Llm\LlmProviderException;
@@ -55,7 +56,7 @@ class WorkflowOrchestrator
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks));
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -129,7 +130,7 @@ class WorkflowOrchestrator
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks));
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -179,7 +180,7 @@ class WorkflowOrchestrator
     {
         try {
             $state = $this->advance($runId, $state, WorkflowState::ResponseDrafting, $history);
-            $llmResponse = $this->runWithTimeout('drafting', fn () => $this->drafterAgent->draft($question, $chunks, $model));
+            $llmResponse = $this->runWithTimeout('drafting', fn () => $this->drafterAgent->draft($question, $chunks, $model, $userId, $runId));
             $this->store->appendStep($runId, 'agent', 'response_drafter', ['question' => $question, 'model' => $model], [
                 'provider' => $llmResponse->provider,
                 'model' => $llmResponse->model,
@@ -258,6 +259,17 @@ class WorkflowOrchestrator
                 error: $e->getMessage(),
                 runId: $runId,
                 isFallback: true,
+            );
+        } catch (BudgetExceededException $e) {
+            $state = $this->advance($runId, $state, WorkflowState::Cancelled, $history);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Monthly token budget has been exhausted. Please try again next month.',
+                evidence: [],
+                runId: $runId,
+                isFallback: false,
             );
         } catch (Throwable $e) {
             if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {

@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Answer\GenerateAnswer;
+use App\Application\Copilot\Budget\BudgetService;
 use App\Application\Copilot\Contracts\CaseRepository;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
@@ -84,6 +85,7 @@ class AppServiceProvider extends ServiceProvider
                     'gemini' => (string) $app['config']['ai.providers.gemini.model'],
                 ],
                 $orderedGroq,
+                $app->make(BudgetService::class),
             );
         });
 

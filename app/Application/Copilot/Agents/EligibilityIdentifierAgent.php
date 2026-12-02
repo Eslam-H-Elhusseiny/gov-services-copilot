@@ -41,7 +41,7 @@ TXT;
      * @param  array<int, RetrievedChunk>  $chunks
      * @return array{sufficient: bool, missing: list<string>}
      */
-    public function analyze(string $question, array $chunks = []): array
+    public function analyze(string $question, array $chunks = [], int $userId = 0, int $workflowRunId = 0): array
     {
         $trimmed = trim($question);
 
@@ -71,6 +71,10 @@ TXT;
             model: $this->defaultModel,
             temperature: 0.0,
             maxTokens: 512,
+            userId: $userId > 0 ? $userId : null,
+            workflowRunId: $workflowRunId > 0 ? $workflowRunId : null,
+            step: 'eligibility_identifier',
+            attemptNumber: 1,
         );
 
         try {
