@@ -2,12 +2,16 @@
 
 namespace App\Application\Copilot\Budget;
 
+use App\Application\Copilot\Contracts\BudgetRepository;
 use App\Models\UserBudget;
 use App\Models\WorkflowTokenUsage;
-use Illuminate\Support\Facades\DB;
 
 class BudgetService
 {
+    public function __construct(
+        private BudgetRepository $repository,
+    ) {}
+
     /**
      * Get or create the current monthly budget record for a user.
      *
@@ -16,7 +20,7 @@ class BudgetService
      */
     public function getOrCreateCurrentBudget(int $userId, ?int $budgetLimit = null): UserBudget
     {
-        return UserBudget::getOrCreateCurrentPeriod($userId, $budgetLimit);
+        return $this->repository->getOrCreateCurrentPeriod($userId, $budgetLimit);
     }
 
     /**
@@ -31,20 +35,20 @@ class BudgetService
      */
     public function reserve(int $userId, int $estimatedInputTokens, array $context = []): ?WorkflowTokenUsage
     {
-        return DB::transaction(function () use ($userId, $estimatedInputTokens, $context) {
-            $budget = UserBudget::getOrCreateCurrentPeriod(
+        return $this->repository->inTransaction(function () use ($userId, $estimatedInputTokens, $context) {
+            $budget = $this->repository->getOrCreateCurrentPeriod(
                 $userId,
                 $context['budget_limit'] ?? null
             );
 
             // Re-lock the row so the balance check and reservation are atomic.
-            $budget = UserBudget::where('id', $budget->id)->lockForUpdate()->first();
+            $budget = $this->repository->lockBudget($budget->id);
 
-            if (! $budget->reserveTokens($estimatedInputTokens)) {
+            if (! $this->repository->reserveTokens($budget, $estimatedInputTokens)) {
                 return null;
             }
 
-            return WorkflowTokenUsage::create([
+            return $this->repository->createTokenUsage([
                 'user_id' => $userId,
                 'user_budget_id' => $budget->id,
                 'workflow_run_id' => $context['workflow_run_id'] ?? null,
@@ -73,16 +77,16 @@ class BudgetService
      */
     public function reconcile(int $ledgerId, ?int $actualInput = null, ?int $actualOutput = null, string $status = 'completed'): void
     {
-        DB::transaction(function () use ($ledgerId, $actualInput, $actualOutput, $status) {
+        $this->repository->inTransaction(function () use ($ledgerId, $actualInput, $actualOutput, $status) {
             // Read without lock first to discover the budget id, then lock
             // in a consistent order (budget before ledger) to avoid deadlocks.
-            $ledger = WorkflowTokenUsage::where('id', $ledgerId)->first();
+            $ledger = $this->repository->findTokenUsage($ledgerId);
 
             if ($ledger === null || $ledger->status !== 'reserved' || $ledger->user_budget_id === null) {
                 return;
             }
 
-            $budget = UserBudget::where('id', $ledger->user_budget_id)->lockForUpdate()->first();
+            $budget = $this->repository->lockBudget($ledger->user_budget_id);
 
             if ($budget === null) {
                 return;
@@ -90,7 +94,7 @@ class BudgetService
 
             // Re-read the ledger now that the budget is locked, to ensure
             // we are acting on the latest committed state.
-            $ledger = WorkflowTokenUsage::where('id', $ledgerId)->lockForUpdate()->first();
+            $ledger = $this->repository->lockTokenUsage($ledgerId);
 
             if ($ledger === null || $ledger->status !== 'reserved') {
                 return;
@@ -129,7 +133,7 @@ class BudgetService
      */
     public function getSummary(int $userId): array
     {
-        $budget = UserBudget::getOrCreateCurrentPeriod($userId);
+        $budget = $this->repository->getOrCreateCurrentPeriod($userId);
 
         return [
             'user_id' => $userId,
@@ -145,9 +149,9 @@ class BudgetService
 
     private function reconcileCompleted(UserBudget $budget, WorkflowTokenUsage $ledger, int $actualInput, int $actualOutput, int $actualTotal): void
     {
-        $budget->reconcileReservation($ledger->reserved_tokens, $actualInput, $actualOutput);
+        $this->repository->reconcileReservation($budget, $ledger->reserved_tokens, $actualInput, $actualOutput);
 
-        $ledger->update([
+        $this->repository->updateTokenUsage($ledger, [
             'actual_input_tokens' => $actualInput,
             'actual_output_tokens' => $actualOutput,
             'actual_total_tokens' => $actualTotal,
@@ -157,18 +161,18 @@ class BudgetService
 
     private function reconcileUnknown(UserBudget $budget, WorkflowTokenUsage $ledger): void
     {
-        $budget->markUnknownConsumption($ledger->reserved_tokens);
+        $this->repository->markUnknownConsumption($budget, $ledger->reserved_tokens);
 
-        $ledger->update([
+        $this->repository->updateTokenUsage($ledger, [
             'status' => 'unknown',
         ]);
     }
 
     private function reconcileReleased(UserBudget $budget, WorkflowTokenUsage $ledger): void
     {
-        $budget->releaseReservation($ledger->reserved_tokens);
+        $this->repository->releaseReservation($budget, $ledger->reserved_tokens);
 
-        $ledger->update([
+        $this->repository->updateTokenUsage($ledger, [
             'status' => 'released',
         ]);
     }
