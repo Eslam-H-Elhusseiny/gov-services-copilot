@@ -3,6 +3,7 @@
 namespace App\Application\Copilot\Retrieval;
 
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
+use App\Domain\Copilot\Embedding\EmbeddingException;
 use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Retrieval\KeywordSearch;
 use App\Domain\Copilot\Retrieval\RetrievalOutcome;
@@ -23,13 +24,28 @@ final class RetrieveKnowledge
 
     public function handle(int $userId, string $query, int $limit = 5): RetrievalOutcome
     {
-        $vector = $this->embeddings->embed($query)->vector;
+        $retrievalMode = RetrievalOutcome::MODE_HYBRID;
+        $retrievalReason = null;
+
+        try {
+            $vector = $this->embeddings->embed($query)->vector;
+        } catch (EmbeddingException $e) {
+            if (! $e->retryable) {
+                throw $e;
+            }
+
+            $retrievalMode = RetrievalOutcome::MODE_KEYWORD_ONLY;
+            $retrievalReason = RetrievalOutcome::REASON_EMBEDDING_RATE_LIMITED;
+            $vector = null;
+        }
 
         $dense = [];
         $rank = 1;
 
-        foreach ($this->vectors->search($vector, $limit) as $result) {
-            $dense[] = ['id' => $result->id, 'score' => $result->score, 'rank' => $rank++];
+        if ($vector !== null) {
+            foreach ($this->vectors->search($vector, $limit) as $result) {
+                $dense[] = ['id' => $result->id, 'score' => $result->score, 'rank' => $rank++];
+            }
         }
 
         $keywordResults = $this->keyword->search($query, $limit);
@@ -81,6 +97,6 @@ final class RetrieveKnowledge
             }
         }
 
-        return new RetrievalOutcome($chunks, count($chunks) > 0, $potentialConflicts);
+        return new RetrievalOutcome($chunks, count($chunks) > 0, $potentialConflicts, $retrievalMode, $retrievalReason);
     }
 }

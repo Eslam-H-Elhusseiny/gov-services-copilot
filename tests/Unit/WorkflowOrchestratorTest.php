@@ -13,6 +13,7 @@ use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Application\Copilot\Tools\GetServiceRequirementsTool;
 use App\Application\Copilot\Tools\SearchRegulationsTool;
 use App\Application\Copilot\Workflow\WorkflowOrchestrator;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Embedding\EmbeddingResult;
 use App\Domain\Copilot\Llm\LlmCapability;
@@ -722,6 +723,91 @@ class WorkflowOrchestratorTest extends TestCase
         $this->assertCount(2, $clarificationSteps);
     }
 
+    public function test_budget_exhaustion_during_run_transitions_to_cancelled(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A business license requires the applicant to be at least 18 years old.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-LIC-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '1.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+            llmThrowsBudgetExceeded: true,
+        );
+
+        $result = $orchestrator->run(99, 1, 'I am 25 years old and want a business license.');
+
+        $this->assertSame(WorkflowState::Cancelled, $result->finalState);
+        $this->assertFalse($result->isFallback);
+        $this->assertSame(
+            'Monthly token budget has been exhausted. Please try again next month.',
+            $result->responseText
+        );
+        $this->assertSame(99, $result->runId);
+        $this->assertSame([
+            WorkflowState::Received,
+            WorkflowState::EligibilityCheck,
+            WorkflowState::Cancelled,
+        ], $result->stateHistory);
+        $this->assertCount(0, $this->store->fallbacks);
+        $this->assertCount(0, $this->store->drafts);
+    }
+
+    public function test_budget_exhaustion_during_resume_transitions_to_cancelled(): void
+    {
+        $chunks = [
+            [
+                'id' => 10,
+                'content' => 'A business license requires the applicant to be at least 18 years old.',
+                'document_id' => 1,
+                'document_version_id' => 1,
+                'filename' => 'GOV-LIC-001.docx',
+                'page_number' => 1,
+                'section' => 'Requirements',
+                'clause' => '1.1',
+            ],
+        ];
+
+        $orchestrator = $this->makeOrchestrator(
+            chunks: $chunks,
+            llmText: 'unused',
+            eligibilityText: '{"sufficient":false,"missing":["Please confirm your age."]}',
+        );
+
+        // Round 1: insufficient info → NeedsInformation
+        $result1 = $orchestrator->run(99, 1, 'I want a business license.');
+        $this->assertSame(WorkflowState::NeedsInformation, $result1->finalState);
+
+        // Round 2: resume with clarification, but budget is exhausted
+        $this->provider->llmThrowsBudgetExceeded = true;
+        $this->provider->calls = 0;
+        $combined = "Original situation: I want a business license.\n\nAdditional information: I am 25 years old.";
+        $result2 = $orchestrator->resume(99, 1, $combined, 'I am 25 years old.', null, 5);
+
+        $this->assertSame(WorkflowState::Cancelled, $result2->finalState);
+        $this->assertFalse($result2->isFallback);
+        $this->assertSame(
+            'Monthly token budget has been exhausted. Please try again next month.',
+            $result2->responseText
+        );
+        $this->assertSame(99, $result2->runId);
+        $this->assertSame([
+            WorkflowState::NeedsInformation,
+            WorkflowState::EligibilityCheck,
+            WorkflowState::Cancelled,
+        ], $result2->stateHistory);
+        $this->assertCount(0, $this->store->fallbacks);
+    }
+
     public function test_general_procedural_question_proceeds_to_drafting(): void
     {
         $orchestrator = $this->makeOrchestrator(
@@ -758,6 +844,7 @@ class WorkflowOrchestratorTest extends TestCase
         bool $storeThrowsOnSetFallback = false,
         string $eligibilityText = '{"sufficient":true,"missing":[]}',
         bool $llmThrowsOnEligibility = false,
+        bool $llmThrowsBudgetExceeded = false,
     ): WorkflowOrchestrator {
         $embeddings = new class implements EmbeddingProvider
         {
@@ -830,9 +917,9 @@ class WorkflowOrchestratorTest extends TestCase
             new GetServiceRequirementsTool(new EvidenceAssessor),
         );
 
-        $provider = new class($llmText, $providerName, $modelName, $llmThrowsAlways, $llmThrowCount, $llmRetryable, $eligibilityText, $llmThrowsOnEligibility) implements LlmProvider
+        $provider = new class($llmText, $providerName, $modelName, $llmThrowsAlways, $llmThrowCount, $llmRetryable, $eligibilityText, $llmThrowsOnEligibility, $llmThrowsBudgetExceeded) implements LlmProvider
         {
-            private int $calls = 0;
+            public int $calls = 0;
 
             public array $capturedQuestions = [];
 
@@ -845,6 +932,7 @@ class WorkflowOrchestratorTest extends TestCase
                 private bool $llmRetryable,
                 private string $eligibilityText,
                 private bool $llmThrowsOnEligibility,
+                public bool $llmThrowsBudgetExceeded,
             ) {}
 
             public string $eligibilityOverride = '';
@@ -868,6 +956,12 @@ class WorkflowOrchestratorTest extends TestCase
 
             public function generate(LlmRequest $request): LlmResponse
             {
+                if ($this->llmThrowsBudgetExceeded && $this->calls === 0) {
+                    $this->calls++;
+
+                    throw new BudgetExceededException('groq', 'Monthly token budget exhausted.', 0);
+                }
+
                 if (($this->llmThrowsOnEligibility && $this->calls === 0)
                     || ($this->calls >= 1 && $this->calls <= $this->llmThrowCount)) {
                     $this->calls++;

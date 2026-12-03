@@ -2,9 +2,13 @@
 
 namespace App\Providers;
 
+use App\Application\Copilot\Agents\EligibilityIdentifierAgent;
+use App\Application\Copilot\Agents\ResponseDrafterAgent;
 use App\Application\Copilot\Answer\CitationValidator;
 use App\Application\Copilot\Answer\EvidenceAssessor;
 use App\Application\Copilot\Answer\GenerateAnswer;
+use App\Application\Copilot\Budget\BudgetService;
+use App\Application\Copilot\Contracts\BudgetRepository;
 use App\Application\Copilot\Contracts\CaseRepository;
 use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
@@ -17,6 +21,7 @@ use App\Domain\Copilot\Document\TextCleaner;
 use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Retrieval\KeywordSearch;
 use App\Domain\Copilot\Vector\VectorIndex;
+use App\Infrastructure\Copilot\Budget\EloquentBudgetRepository;
 use App\Infrastructure\Copilot\Document\DocxDocumentParser;
 use App\Infrastructure\Copilot\Document\EloquentDocumentRepository;
 use App\Infrastructure\Copilot\Document\PdfDocumentParser;
@@ -45,6 +50,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(CaseRepository::class, EloquentCaseRepository::class);
         $this->app->bind(WorkflowRunStore::class, EloquentWorkflowRunStore::class);
+        $this->app->bind(BudgetRepository::class, EloquentBudgetRepository::class);
 
         $this->app->singleton(GroqProvider::class, fn ($app) => new GroqProvider($app['config']['ai.providers.groq']));
         $this->app->singleton(GeminiProvider::class, fn ($app) => new GeminiProvider($app['config']['ai.providers.gemini']));
@@ -84,6 +90,21 @@ class AppServiceProvider extends ServiceProvider
                     'gemini' => (string) $app['config']['ai.providers.gemini.model'],
                 ],
                 $orderedGroq,
+                $app->make(BudgetService::class),
+            );
+        });
+
+        $this->app->bind(EligibilityIdentifierAgent::class, function ($app) {
+            return new EligibilityIdentifierAgent(
+                $app->make(LlmProviderManager::class),
+                (string) $app['config']['copilot.llm.eligibility_model'],
+            );
+        });
+
+        $this->app->bind(ResponseDrafterAgent::class, function ($app) {
+            return new ResponseDrafterAgent(
+                $app->make(LlmProviderManager::class),
+                (string) $app['config']['copilot.llm.drafter_model'],
             );
         });
 

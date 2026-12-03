@@ -191,6 +191,70 @@ class ProviderArchitectureTest extends TestCase
         $this->assertNull($response->usage);
     }
 
+    public function test_groq_usage_with_null_token_values_is_not_zero(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+                'usage' => ['input_tokens' => null, 'output_tokens' => null],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertNotNull($response->usage);
+        $this->assertNull($response->usage->inputTokens);
+        $this->assertNull($response->usage->outputTokens);
+    }
+
+    public function test_groq_usage_with_genuine_zero_values_is_zero(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+                'usage' => ['input_tokens' => 0, 'output_tokens' => 0],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertNotNull($response->usage);
+        $this->assertSame(0, $response->usage->inputTokens);
+        $this->assertSame(0, $response->usage->outputTokens);
+    }
+
+    public function test_gemini_usage_with_null_token_values_is_not_zero(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'x']]], 'finishReason' => 'STOP']],
+                'usageMetadata' => ['promptTokenCount' => null, 'candidatesTokenCount' => null],
+            ]),
+        ]);
+
+        $response = app(GeminiProvider::class)->generate($this->textRequest());
+
+        $this->assertNotNull($response->usage);
+        $this->assertNull($response->usage->inputTokens);
+        $this->assertNull($response->usage->outputTokens);
+    }
+
+    public function test_gemini_usage_with_genuine_zero_values_is_zero(): void
+    {
+        Http::fake([
+            'generativelanguage.googleapis.com/*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'x']]], 'finishReason' => 'STOP']],
+                'usageMetadata' => ['promptTokenCount' => 0, 'candidatesTokenCount' => 0],
+            ]),
+        ]);
+
+        $response = app(GeminiProvider::class)->generate($this->textRequest());
+
+        $this->assertNotNull($response->usage);
+        $this->assertSame(0, $response->usage->inputTokens);
+        $this->assertSame(0, $response->usage->outputTokens);
+    }
+
     public function test_structured_output_validation_accepts_valid_and_rejects_invalid(): void
     {
         $schema = ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'age' => ['type' => 'integer']], 'required' => ['name', 'age']];

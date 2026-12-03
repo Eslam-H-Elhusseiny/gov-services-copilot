@@ -55,11 +55,11 @@
                                     <!-- Officer Message Bubble -->
                                     <div class="flex gap-2.5 sm:gap-4 items-start">
                                         <div class="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-blue-600 text-white font-medium text-xs flex items-center justify-center flex-shrink-0 shadow-xs">
-                                            {{ strtoupper(Auth::user()->name[0] ?? 'O') }}
+                                            {{ strtoupper(Auth::user()?->name[0] ?? 'O') }}
                                         </div>
                                         <div class="flex-1 min-w-0">
                                             <div class="flex items-center gap-2 mb-1">
-                                                <span class="text-xs font-semibold text-gray-900 dark:text-gray-100">{{ Auth::user()->name }}</span>
+                                                <span class="text-xs font-semibold text-gray-900 dark:text-gray-100">{{ Auth::user()?->name ?? '' }}</span>
                                                 <span class="text-[10px] sm:text-[11px] text-gray-400">{{ $msg->created_at?->format('h:i A') }}</span>
                                                 <span class="text-[9px] sm:text-[10px] uppercase tracking-wider px-1.5 py-0.2 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">Officer Input</span>
                                             </div>
@@ -220,7 +220,7 @@
                                                                     </div>
                                                                     <div>
                                                                         <span class="text-xs font-semibold text-emerald-900 dark:text-emerald-200">Official Decision Approved & Dispatched</span>
-                                                                        <p class="text-[10px] sm:text-[11px] text-emerald-700 dark:text-emerald-400">Authenticated by {{ Auth::user()->name }} • Immutable audit trail logged</p>
+                                                                        <p class="text-[10px] sm:text-[11px] text-emerald-700 dark:text-emerald-400">Authenticated by {{ Auth::user()?->name ?? 'Officer' }} • Immutable audit trail logged</p>
                                                                     </div>
                                                                 </div>
                                                                 <x-badge variant="success" size="sm">Approved</x-badge>
@@ -260,7 +260,7 @@
                             </div>
 
                             <h1 class="text-xl sm:text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100 mb-2">
-                                Good day, {{ Auth::user()->name }}
+                                Good day, {{ Auth::user()?->name ?? '' }}
                             </h1>
                             <p class="text-xs sm:text-base text-gray-500 dark:text-gray-400 max-w-lg mb-6 sm:mb-10 leading-relaxed font-normal px-2">
                                 Enter citizen circumstances to identify service eligibility, resolve statutory procedures, and prepare verifiable official draft responses.

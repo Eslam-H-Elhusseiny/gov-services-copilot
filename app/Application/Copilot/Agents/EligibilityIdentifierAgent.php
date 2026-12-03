@@ -3,6 +3,7 @@
 namespace App\Application\Copilot\Agents;
 
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmMessage;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
@@ -34,14 +35,14 @@ TXT;
 
     public function __construct(
         private LlmProviderManager $llm,
-        private string $defaultModel = '',
+        private string $defaultModel,
     ) {}
 
     /**
      * @param  array<int, RetrievedChunk>  $chunks
      * @return array{sufficient: bool, missing: list<string>}
      */
-    public function analyze(string $question, array $chunks = []): array
+    public function analyze(string $question, array $chunks = [], int $userId = 0, int $workflowRunId = 0): array
     {
         $trimmed = trim($question);
 
@@ -71,10 +72,16 @@ TXT;
             model: $this->defaultModel,
             temperature: 0.0,
             maxTokens: 512,
+            userId: $userId > 0 ? $userId : null,
+            workflowRunId: $workflowRunId > 0 ? $workflowRunId : null,
+            step: 'eligibility_identifier',
+            attemptNumber: 1,
         );
 
         try {
             $response = $this->llm->generate($request);
+        } catch (BudgetExceededException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             throw new \RuntimeException('Eligibility assessment failed: '.$e->getMessage(), 0, $e);
         }

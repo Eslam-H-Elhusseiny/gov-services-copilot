@@ -12,27 +12,57 @@
                     <!-- Metrics Grid -->
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                         <div class="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1e1f20] border border-gray-200 dark:border-gray-800 shadow-xs">
-                            <span class="text-xs text-gray-500 dark:text-gray-400">Available Budget</span>
+                            <span class="text-xs text-gray-500 dark:text-gray-400">Monthly Budget Limit</span>
                             <div class="text-xl sm:text-2xl font-bold font-mono text-gray-900 dark:text-gray-100 mt-1">
-                                {{ number_format($this->userBudget?->available_tokens ?? 241580) }}
+                                @if ($this->budgetSummary === null)
+                                    <span class="text-gray-400">—</span>
+                                @else
+                                    {{ number_format($this->budgetSummary['budget_limit']) }}
+                                @endif
                             </div>
-                            <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">96.6% Remaining</span>
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400 font-medium">
+                                @if ($this->budgetSummary === null)
+                                    — to —
+                                @else
+                                    {{ $this->budgetSummary['period_start'] }} to {{ $this->budgetSummary['period_end'] }}
+                                @endif
+                            </span>
                         </div>
 
                         <div class="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1e1f20] border border-gray-200 dark:border-gray-800 shadow-xs">
-                            <span class="text-xs text-gray-500 dark:text-gray-400">Model Routing Mix</span>
+                            <span class="text-xs text-gray-500 dark:text-gray-400">Consumed Tokens</span>
                             <div class="text-xl sm:text-2xl font-bold font-mono text-gray-900 dark:text-gray-100 mt-1">
-                                78% / 22%
+                                @if ($this->budgetSummary === null)
+                                    <span class="text-gray-400">—</span>
+                                @else
+                                    {{ number_format($this->budgetSummary['consumed_tokens']) }}
+                                @endif
                             </div>
-                            <span class="text-[11px] text-blue-600 dark:text-blue-400 font-medium">Fast Tier / Reasoning Tier</span>
+                            <span class="text-[11px] text-gray-500 dark:text-gray-400 font-medium">
+                                @if ($this->budgetSummary === null)
+                                    —% of limit used
+                                @else
+                                    {{ $this->budgetSummary['percentage_used'] }}% of limit used
+                                @endif
+                            </span>
                         </div>
 
                         <div class="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#1e1f20] border border-gray-200 dark:border-gray-800 shadow-xs">
-                            <span class="text-xs text-gray-500 dark:text-gray-400">Calculated Cost Savings</span>
+                            <span class="text-xs text-gray-500 dark:text-gray-400">Available Tokens</span>
                             <div class="text-xl sm:text-2xl font-bold font-mono text-gray-900 dark:text-gray-100 mt-1">
-                                $14.82
+                                @if ($this->budgetSummary === null)
+                                    <span class="text-gray-400">—</span>
+                                @else
+                                    {{ number_format($this->budgetSummary['available_tokens']) }}
+                                @endif
                             </div>
-                            <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">Via Dynamic Routing</span>
+                            <span class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                                @if ($this->budgetSummary === null)
+                                    — reserved
+                                @else
+                                    {{ number_format($this->budgetSummary['reserved_tokens']) }} reserved
+                                @endif
+                            </span>
                         </div>
                     </div>
 

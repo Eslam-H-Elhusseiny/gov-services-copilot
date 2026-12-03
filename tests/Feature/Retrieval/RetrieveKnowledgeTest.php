@@ -5,9 +5,11 @@ namespace Tests\Feature\Retrieval;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Document\TextChunk;
+use App\Domain\Copilot\Embedding\EmbeddingException;
 use App\Domain\Copilot\Embedding\EmbeddingProvider;
 use App\Domain\Copilot\Embedding\EmbeddingResult;
 use App\Domain\Copilot\Retrieval\KeywordSearch;
+use App\Domain\Copilot\Retrieval\RetrievalOutcome;
 use App\Domain\Copilot\Retrieval\RrfFuser;
 use App\Domain\Copilot\Vector\VectorIndex;
 use App\Domain\Copilot\Vector\VectorPoint;
@@ -16,7 +18,7 @@ use Tests\TestCase;
 
 class RetrieveKnowledgeTest extends TestCase
 {
-    private function useCase(FakeEmbeddingProvider $e, FakeVectorIndex $v, FakeKeywordSearch $k, FakeDocumentRepository $d): RetrieveKnowledge
+    private function useCase(EmbeddingProvider $e, FakeVectorIndex $v, FakeKeywordSearch $k, FakeDocumentRepository $d): RetrieveKnowledge
     {
         return new RetrieveKnowledge($e, $v, $k, new RrfFuser, $d, 60);
     }
@@ -126,6 +128,75 @@ class RetrieveKnowledgeTest extends TestCase
         $outcome = $this->useCase($e, $v, $k, $d)->handle(1, 'q');
 
         $this->assertTrue($outcome->potentialConflicts);
+        $this->assertSame(RetrievalOutcome::MODE_HYBRID, $outcome->retrievalMode);
+        $this->assertNull($outcome->retrievalReason);
+    }
+
+    public function test_successful_embedding_uses_hybrid_mode(): void
+    {
+        $e = new FakeEmbeddingProvider;
+        $v = new FakeVectorIndex([new VectorSearchResult(1, 0.9, [])]);
+        $k = new FakeKeywordSearch([]);
+        $d = new FakeDocumentRepository([1 => $this->row(1, 7, 1, 'A')]);
+
+        $outcome = $this->useCase($e, $v, $k, $d)->handle(1, 'q');
+
+        $this->assertSame(RetrievalOutcome::MODE_HYBRID, $outcome->retrievalMode);
+        $this->assertNull($outcome->retrievalReason);
+    }
+
+    public function test_retryable_embedding_exception_activates_keyword_only(): void
+    {
+        $e = new RetryableFakeEmbeddingProvider;
+        $v = new FakeVectorIndex([]);
+        $k = new FakeKeywordSearch([['id' => 1, 'score' => 0.8, 'rank' => 1]]);
+        $d = new FakeDocumentRepository([1 => $this->row(1, 7, 1, 'A')]);
+
+        $outcome = $this->useCase($e, $v, $k, $d)->handle(1, 'q');
+
+        $this->assertSame(RetrievalOutcome::MODE_KEYWORD_ONLY, $outcome->retrievalMode);
+        $this->assertSame(RetrievalOutcome::REASON_EMBEDDING_RATE_LIMITED, $outcome->retrievalReason);
+        $this->assertCount(1, $outcome->chunks);
+        $this->assertSame('keyword', $outcome->chunks[0]->sources);
+    }
+
+    public function test_dense_retrieval_not_called_after_embedding_failure(): void
+    {
+        $e = new RetryableFakeEmbeddingProvider;
+        $v = new FakeVectorIndex([]);
+        $k = new FakeKeywordSearch([]);
+        $d = new FakeDocumentRepository([]);
+
+        $outcome = $this->useCase($e, $v, $k, $d)->handle(1, 'q');
+
+        $this->assertNull($v->lastVector);
+        $this->assertSame(RetrievalOutcome::MODE_KEYWORD_ONLY, $outcome->retrievalMode);
+        $this->assertFalse($outcome->sufficientEvidence);
+    }
+
+    public function test_insufficient_keyword_results_still_safe_refusal(): void
+    {
+        $e = new RetryableFakeEmbeddingProvider;
+        $v = new FakeVectorIndex([]);
+        $k = new FakeKeywordSearch([]);
+        $d = new FakeDocumentRepository([]);
+
+        $outcome = $this->useCase($e, $v, $k, $d)->handle(1, 'q');
+
+        $this->assertSame(RetrievalOutcome::MODE_KEYWORD_ONLY, $outcome->retrievalMode);
+        $this->assertFalse($outcome->sufficientEvidence);
+        $this->assertSame([], $outcome->chunks);
+    }
+
+    public function test_non_retryable_embedding_error_throws(): void
+    {
+        $e = new NonRetryableFakeEmbeddingProvider;
+        $v = new FakeVectorIndex([]);
+        $k = new FakeKeywordSearch([]);
+        $d = new FakeDocumentRepository([]);
+
+        $this->expectException(EmbeddingException::class);
+        $this->useCase($e, $v, $k, $d)->handle(1, 'q');
     }
 
     private function row(int $id, int $documentId, int $versionId, string $content): array
@@ -262,5 +333,51 @@ final class FakeDocumentRepository implements DocumentRepository
     public function failIfProcessing(int $versionId, string $failure): bool
     {
         return false;
+    }
+}
+
+final class RetryableFakeEmbeddingProvider implements EmbeddingProvider
+{
+    public function name(): string
+    {
+        return 'fake-retryable';
+    }
+
+    public function dimensions(): int
+    {
+        return 3;
+    }
+
+    public function embed(string $text): EmbeddingResult
+    {
+        throw new EmbeddingException(
+            'fake-retryable',
+            'Gemini embeddings error (HTTP 429).',
+            429,
+            true,
+        );
+    }
+}
+
+final class NonRetryableFakeEmbeddingProvider implements EmbeddingProvider
+{
+    public function name(): string
+    {
+        return 'fake-non-retryable';
+    }
+
+    public function dimensions(): int
+    {
+        return 3;
+    }
+
+    public function embed(string $text): EmbeddingResult
+    {
+        throw new EmbeddingException(
+            'fake-non-retryable',
+            'Invalid API key.',
+            401,
+            false,
+        );
     }
 }
