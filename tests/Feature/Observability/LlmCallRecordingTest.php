@@ -33,7 +33,7 @@ class LlmCallRecordingTest extends TestCase
             'input_price_per_1k' => 0.001,
             'output_price_per_1k' => 0.002,
             'currency' => 'USD',
-            'effective_from' => now()->toDateString(),
+            'effective_from' => '2020-01-01',
             'created_at' => now(),
         ]);
     }
@@ -102,7 +102,92 @@ class LlmCallRecordingTest extends TestCase
         $this->assertSame(5, $call->output_tokens);
         $this->assertSame('success', $call->status);
         $this->assertSame(7, $call->duration_ms);
+        $this->assertNotNull($call->cost);
+        $this->assertSame('USD', $call->currency);
+    }
+
+    public function test_missing_usage_produces_null_cost(): void
+    {
+        $this->pricing('fake', 'fake-model');
+        ['user' => $user, 'run' => $run] = $this->makeRun();
+
+        $fake = new class implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', null, 'fake', $request->model, 3);
+            }
+        };
+
+        $manager = $this->manager(app(TraceStore::class), [$fake], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]);
+
+        $manager->generate(new LlmRequest(model: 'fake-model', messages: [new LlmMessage('user', 'q')], userId: $user->id, workflowRunId: $run->id, step: 'response_drafter'));
+
+        $call = LlmCall::first();
+        $this->assertNotNull($call);
+        $this->assertNull($call->input_tokens);
         $this->assertNull($call->cost);
+    }
+
+    public function test_historical_pricing_selection_uses_applicable_price(): void
+    {
+        ModelPricing::create([
+            'provider' => 'fake', 'model' => 'fake-model',
+            'input_price_per_1k' => 0.001, 'output_price_per_1k' => 0.002,
+            'currency' => 'USD', 'effective_from' => '2026-01-01', 'created_at' => now(),
+        ]);
+        $new = ModelPricing::create([
+            'provider' => 'fake', 'model' => 'fake-model',
+            'input_price_per_1k' => 0.0002, 'output_price_per_1k' => 0.0004,
+            'currency' => 'USD', 'effective_from' => '2026-06-01', 'created_at' => now(),
+        ]);
+        ['user' => $user, 'run' => $run] = $this->makeRun();
+
+        $fake = new class implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(1000, 1000), 'fake', $request->model, 5);
+            }
+        };
+
+        $manager = $this->manager(app(TraceStore::class), [$fake], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]);
+
+        $manager->generate(new LlmRequest(model: 'fake-model', messages: [new LlmMessage('user', 'q')], userId: $user->id, workflowRunId: $run->id, step: 'response_drafter'));
+
+        $call = LlmCall::first();
+        $this->assertSame($new->id, $call->model_pricing_id);
+        $this->assertEqualsWithDelta(0.0006, (float) $call->cost, 0.0000001);
     }
 
     public function test_missing_usage_is_recorded_with_null_tokens(): void
@@ -314,5 +399,94 @@ class LlmCallRecordingTest extends TestCase
         $manager->generate(new LlmRequest(model: 'fake-model', messages: [new LlmMessage('user', 'q')], userId: $user->id, workflowRunId: $run->id, step: 'response_drafter'));
 
         $this->assertSame(0, LlmCall::count());
+    }
+
+    public function test_future_only_pricing_is_not_selected(): void
+    {
+        ModelPricing::create([
+            'provider' => 'fake', 'model' => 'fake-model',
+            'input_price_per_1k' => 0.001, 'output_price_per_1k' => 0.002,
+            'currency' => 'USD', 'effective_from' => now()->addYear()->toDateString(), 'created_at' => now(),
+        ]);
+        ['user' => $user, 'run' => $run] = $this->makeRun();
+
+        $fake = new class implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(1000, 1000), 'fake', $request->model, 5);
+            }
+        };
+
+        $manager = $this->manager(app(TraceStore::class), [$fake], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]);
+
+        $manager->generate(new LlmRequest(model: 'fake-model', messages: [new LlmMessage('user', 'q')], userId: $user->id, workflowRunId: $run->id, step: 'response_drafter'));
+
+        $this->assertSame(0, LlmCall::count());
+    }
+
+    public function test_correct_price_selected_per_call_date(): void
+    {
+        ModelPricing::create([
+            'provider' => 'fake', 'model' => 'fake-model',
+            'input_price_per_1k' => 0.001, 'output_price_per_1k' => 0.002,
+            'currency' => 'USD', 'effective_from' => '2026-01-01', 'effective_to' => '2026-06-30', 'created_at' => now(),
+        ]);
+        ModelPricing::create([
+            'provider' => 'fake', 'model' => 'fake-model',
+            'input_price_per_1k' => 0.0002, 'output_price_per_1k' => 0.0004,
+            'currency' => 'USD', 'effective_from' => '2026-07-01', 'effective_to' => null, 'created_at' => now(),
+        ]);
+        ['user' => $user, 'run' => $run] = $this->makeRun();
+
+        $fake = new class implements LlmProvider
+        {
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                return new LlmResponse('ok', [], 'stop', new TokenUsage(1000, 1000), 'fake', $request->model, 5);
+            }
+        };
+
+        $manager = $this->manager(app(TraceStore::class), [$fake], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]);
+
+        $request = new LlmRequest(model: 'fake-model', messages: [new LlmMessage('user', 'q')], userId: $user->id, workflowRunId: $run->id, step: 'response_drafter');
+
+        $this->travelTo(now()->startOfYear()->addMonth(2));
+        $manager->generate($request);
+        $this->assertEqualsWithDelta(0.003, (float) LlmCall::first()->cost, 0.0000001);
+
+        $this->travelTo(now()->addMonth(8));
+        $manager->generate($request);
+        $this->assertEqualsWithDelta(0.0006, (float) LlmCall::latest('id')->first()->cost, 0.0000001);
     }
 }

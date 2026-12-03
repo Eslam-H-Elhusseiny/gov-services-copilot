@@ -56,6 +56,11 @@ class WorkflowRun extends Model
         return $this->hasMany(WorkflowStep::class, 'workflow_run_id')->orderBy('created_at', 'asc')->orderBy('id', 'asc');
     }
 
+    public function llmCalls(): HasMany
+    {
+        return $this->hasMany(LlmCall::class, 'workflow_run_id')->orderBy('created_at', 'asc')->orderBy('id', 'asc');
+    }
+
     public function latestApproval()
     {
         return $this->hasOne(Approval::class, 'workflow_run_id')->latestOfMany();
