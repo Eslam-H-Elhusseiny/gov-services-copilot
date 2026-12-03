@@ -38,7 +38,10 @@ use App\Models\ServiceCase;
 use App\Models\WorkflowRun;
 use App\Policies\CopilotPolicy;
 use App\Policies\DocumentPolicy;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -155,5 +158,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(ServiceCase::class, CopilotPolicy::class);
         Gate::policy(WorkflowRun::class, CopilotPolicy::class);
         Gate::policy(Document::class, DocumentPolicy::class);
+
+        RateLimiter::for('api', fn (Request $request) => Limit::perMinute(60)
+            ->by($request->user()?->id ?: $request->ip()));
     }
 }
