@@ -1,0 +1,749 @@
+openapi: 3.0.3
+
+info:
+  title: Gov Services Copilot API
+  version: 1.0.0
+  description: >
+    Minimal HTTP API for the Gov Services Copilot MVP (FR-07). Authentication
+    reuses Laravel's existing `web` session guard: clients sign in through the
+    Fortify login flow and send the resulting session cookie (`laravel_session`)
+    with each request. There is no stateless token or Sanctum guard in the MVP.
+
+servers:
+  - url: /api
+    description: Application API root
+
+tags:
+  - name: Cases
+  - name: Workflow Runs
+  - name: Retrieval
+  - name: Budget
+  - name: Documents
+
+security:
+  - sessionCookie: []
+
+paths:
+  /cases:
+    get:
+      tags: [Cases]
+      summary: List cases
+      description: Officers see only their own cases; admins see all cases.
+      parameters:
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 15
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Paginated list of cases
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/PaginatedCases'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Cases]
+      summary: Create a case and start a workflow
+      description: >
+        Creates a consultation and runs the multi-agent workflow. Restricted to
+        officers (server-side `create` policy).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [situation]
+              properties:
+                situation:
+                  type: string
+                  minLength: 10
+                model:
+                  type: string
+                  nullable: true
+                  default: reasoning
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '201':
+          description: Case created with its initial workflow run
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ServiceCase'
+                  - type: object
+                    properties:
+                      workflow:
+                        $ref: '#/components/schemas/WorkflowRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /cases/{case}:
+    parameters:
+      - name: case
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Cases]
+      summary: Show a case with messages and runs
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Case detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ServiceCase'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Cases]
+      summary: Delete a case
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Case deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+
+  /workflow-runs/{run}:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Workflow Runs]
+      summary: Show a workflow run with steps and approvals
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Workflow run detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /workflow-runs/{run}/approve:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Workflow Runs]
+      summary: Approve a pending run
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Run approved and submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /workflow-runs/{run}/edit-and-approve:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Workflow Runs]
+      summary: Edit and approve a pending run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content:
+                  type: string
+                  minLength: 20
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Run edited, approved, and submitted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /workflow-runs/{run}/reject:
+    parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [Workflow Runs]
+      summary: Reject a pending run
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  minLength: 5
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Run rejected
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /retrieval/search:
+    post:
+      tags: [Retrieval]
+      summary: Search the regulatory knowledge base
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  minLength: 3
+                limit:
+                  type: integer
+                  minimum: 1
+                  maximum: 20
+                  default: 5
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Ranked chunks with retrieval mode and evidence flags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RetrievalResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '419':
+          $ref: '#/components/responses/CsrfFailure'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /budget/summary:
+    get:
+      tags: [Budget]
+      summary: Current monthly token budget summary for the authenticated user
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Budget summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /documents:
+    get:
+      tags: [Documents]
+      summary: List documents with latest version status (admin only)
+      parameters:
+        - name: per_page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 15
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Paginated document list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DocumentSummary'
+                  meta:
+                    $ref: '#/components/schemas/PaginationMeta'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /documents/{document}/status:
+    parameters:
+      - name: document
+        in: path
+        required: true
+        schema:
+          type: integer
+    get:
+      tags: [Documents]
+      summary: Show a document's latest processing status (admin only)
+      responses:
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '200':
+          description: Document status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: laravel_session
+      description: >
+        Laravel session cookie obtained by signing in through the Fortify login
+        flow. The API is stateful and shares the web session guard. Laravel's CSRF
+        protection (PreventRequestForgery) applies to state-changing requests
+        (POST, PUT, PATCH, DELETE). Clients should obtain the `XSRF-TOKEN` cookie
+        set on any prior response and send it back as the `X-XSRF-TOKEN` header;
+        the raw token may alternatively be sent as the `X-CSRF-TOKEN` header or a
+        `_token` field. A request is accepted when the token matches, or when
+        Laravel's same-origin check (Sec-Fetch-Site) confirms a same-origin
+        request, so token matching is not the only acceptance path.
+        GET/HEAD/OPTIONS requests are exempt. A rejected state-changing request
+        yields 419.
+
+  responses:
+    Unauthorized:
+      description: Not authenticated (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Authenticated but not permitted (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    CsrfFailure:
+      description: CSRF token missing or invalid (419)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: Validation failed (422)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+    NotFound:
+      description: Resource not found (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequests:
+      description: Client exceeded the allowed request rate (429)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+    ValidationErrorResponse:
+      type: object
+      properties:
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+    PaginationMeta:
+      type: object
+      properties:
+        current_page:
+          type: integer
+        last_page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+    ServiceCase:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        title:
+          type: string
+        situation:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        messages_count:
+          type: integer
+          nullable: true
+        messages:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              sender_type:
+                type: string
+              content:
+                type: string
+              citations:
+                type: array
+                items: {}
+              created_at:
+                type: string
+                format: date-time
+                nullable: true
+        workflow_runs:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowRun'
+    PaginatedCases:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceCase'
+        links:
+          type: object
+          additionalProperties: true
+        meta:
+          type: object
+          additionalProperties: true
+    WorkflowRun:
+      type: object
+      properties:
+        id:
+          type: integer
+        case_id:
+          type: integer
+        run_uuid:
+          type: string
+        correlation_id:
+          type: string
+        run_type:
+          type: string
+        current_state:
+          type: string
+        draft_response:
+          type: string
+          nullable: true
+        final_response:
+          type: string
+          nullable: true
+        estimated_tokens:
+          type: integer
+          nullable: true
+        reserved_tokens:
+          type: integer
+          nullable: true
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              step_type:
+                type: string
+              name:
+                type: string
+              status:
+                type: string
+                nullable: true
+              output:
+                type: object
+                nullable: true
+              error_message:
+                type: string
+                nullable: true
+              retry_count:
+                type: integer
+                nullable: true
+              duration_ms:
+                type: integer
+                nullable: true
+              created_at:
+                type: string
+                format: date-time
+                nullable: true
+        approvals:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              officer_id:
+                type: integer
+              decision:
+                type: string
+              approved_content:
+                type: string
+                nullable: true
+              review_comment:
+                type: string
+                nullable: true
+              created_at:
+                type: string
+                format: date-time
+                nullable: true
+    RetrievalResult:
+      type: object
+      properties:
+        retrieval_mode:
+          type: string
+          enum: [hybrid, keyword_only]
+        retrieval_reason:
+          type: string
+          nullable: true
+        sufficient_evidence:
+          type: boolean
+        potential_conflicts:
+          type: boolean
+        chunks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              content:
+                type: string
+              document_id:
+                type: integer
+              document_version_id:
+                type: integer
+              filename:
+                type: string
+              page_number:
+                type: integer
+                nullable: true
+              section:
+                type: string
+                nullable: true
+              clause:
+                type: string
+                nullable: true
+              rrf_score:
+                type: number
+              rank:
+                type: integer
+              sources:
+                type: string
+    BudgetSummary:
+      type: object
+      properties:
+        user_id:
+          type: integer
+        period_start:
+          type: string
+        period_end:
+          type: string
+        budget_limit:
+          type: integer
+        consumed_tokens:
+          type: integer
+        reserved_tokens:
+          type: integer
+        available_tokens:
+          type: integer
+        percentage_used:
+          type: number
+    DocumentSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+        filename:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        latest_version:
+          type: object
+          nullable: true
+          properties:
+            id:
+              type: integer
+            version_label:
+              type: string
+            status:
+              type: string
+            chunk_count:
+              type: integer
+              nullable: true
+            failure_details:
+              type: string
+              nullable: true
+            indexed_at:
+              type: string
+              format: date-time
+              nullable: true
+            created_at:
+              type: string
+              format: date-time
+              nullable: true
