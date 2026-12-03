@@ -3,13 +3,17 @@
 namespace App\Application\Copilot\Llm;
 
 use App\Application\Copilot\Budget\BudgetService;
+use App\Application\Copilot\Observability\TraceStore;
 use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
+use App\Domain\Copilot\Llm\TokenUsage;
+use App\Domain\Copilot\Observability\TraceRecord;
 use App\Models\UserBudget;
 use App\Models\WorkflowTokenUsage;
+use Illuminate\Support\Facades\Log;
 
 final class LlmProviderManager
 {
@@ -39,6 +43,7 @@ final class LlmProviderManager
         private array $models = [],
         private array $attempts = [],
         private ?BudgetService $budgetService = null,
+        private ?TraceStore $traceStore = null,
     ) {}
 
     public function generate(LlmRequest $request): LlmResponse
@@ -118,6 +123,7 @@ final class LlmProviderManager
 
         while (true) {
             $ledger = $this->maybeReserve($provider, $request, $attemptCounter);
+            $attemptStart = microtime(true);
 
             try {
                 $response = $provider->generate($request);
@@ -143,6 +149,8 @@ final class LlmProviderManager
 
                 $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => 'success', 'retryable' => false];
 
+                $this->recordTrace($request, $response->provider, $response->model, $response->usage, $response->durationMs, 'success', null);
+
                 return $response;
             } catch (LlmProviderException $exception) {
                 if ($ledger !== null) {
@@ -154,6 +162,8 @@ final class LlmProviderManager
                 }
 
                 $log[] = ['provider' => $provider->name(), 'model' => $request->model, 'status' => $exception->statusCode, 'retryable' => $exception->retryable];
+
+                $this->recordTrace($request, $provider->name(), $request->model, null, (int) round((microtime(true) - $attemptStart) * 1000), 'failed', $exception->getMessage());
 
                 if (! $exception->retryable || $retryNumber >= $maxRetries) {
                     throw $exception;
@@ -174,8 +184,38 @@ final class LlmProviderManager
                     $this->budgetService?->markUnknown($ledger->id);
                 }
 
+                $this->recordTrace($request, $provider->name(), $request->model, null, (int) round((microtime(true) - $attemptStart) * 1000), 'failed', $exception->getMessage());
+
                 throw $exception;
             }
+        }
+    }
+
+    private function recordTrace(LlmRequest $request, string $provider, string $model, ?TokenUsage $usage, int $durationMs, string $status, ?string $errorMessage): void
+    {
+        if ($this->traceStore === null) {
+            return;
+        }
+
+        try {
+            $this->traceStore->record(new TraceRecord(
+                workflowRunId: $request->workflowRunId,
+                userId: $request->userId,
+                agent: $request->step,
+                provider: $provider,
+                model: $model,
+                inputTokens: $usage?->inputTokens,
+                outputTokens: $usage?->outputTokens,
+                durationMs: $durationMs,
+                status: $status,
+                errorMessage: $errorMessage,
+            ));
+        } catch (\Throwable $e) {
+            Log::warning('llm trace record failed', [
+                'provider' => $provider,
+                'model' => $model,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 
