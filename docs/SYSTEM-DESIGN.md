@@ -149,3 +149,17 @@ Additional decisions to record if implementation materially changes: provider se
 - MySQL custom tracing is inspectable but is not a substitute for a full distributed observability platform.
 - A single Compose deployment is for assessment portability, not a claim of high availability.
 - Synthetic government documents must be clearly labeled as fictional and must not be presented as real Egyptian law.
+
+### 3.9 Observability & Cost Monitoring (FR-09)
+
+**Correlation ID.** A correlation ID (`GSC-CORR-…`) is generated once per workflow run in `SubmitConsultation` and stored in `workflow_runs.correlation_id` (the source of truth). `WorkflowOrchestrator` reads it at the start of `run()`/`resume()` and threads it through the agents into every `LlmRequest.correlationId`; `LlmProviderManager` preserves it across provider retries and fallback (`withModel`). Run-scoped API responses return an `X-Correlation-Id` header, and the Workflow Execution Trace UI displays it.
+
+**Token vs cost ledgers.** Two separate ledgers with distinct responsibilities: `workflow_token_usages` is the budget/reservation ledger (reserved/actual tokens per attempt, used by the Cost Governor for hard cut-off); `llm_calls` is the per-provider-invocation trace and cost ledger (one row per actual provider call: provider, model, agent/step, tokens, unit prices, cost, duration, status). Budget consumption is never recomputed from `llm_calls`, so there is no double counting.
+
+**Model pricing & effective-date selection.** `model_pricing` stores verified provider prices (USD per 1,000 tokens) with `effective_from`/`effective_to`. `ModelPricingSeeder` seeds the exact configured models (Groq `openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`; Gemini `gemini-3.5-flash-lite`) from official provider pricing pages (verified 2026-12-03); it is idempotent and preserves historical periods (keyed by provider + model + effective_from). `EloquentTraceStore` selects the price effective on the call date (`effective_from <= callDate AND (effective_to IS NULL OR effective_to >= callDate)`); it never uses a future price.
+
+**Missing usage / pricing behavior.** When a provider omits token usage, `llm_calls` tokens and `cost` are stored as `null` (never fabricated zero). When no `model_pricing` row is effective on the call date, the call is **skipped from `llm_calls`** (logged) because the current schema requires a valid `model_pricing` foreign key; cost is not fabricated. Trace persistence is best-effort and never breaks workflow execution.
+
+**Trace UI.** The existing Workflow Execution Trace (`run-trace.blade.php`) shows, per LLM call: provider, model, agent (when present), input/output tokens, cost and currency, duration, and status; missing values show `N/A`. A total LLM cost is shown only when all call costs are present and in a single currency; otherwise the total is marked unavailable. Trace data is server-side scoped to the authenticated officer/admin.
+
+**Health & readiness.** `GET /up` is the liveness endpoint (unchanged). `GET /api/ready` is a public readiness endpoint that checks MySQL connectivity and Qdrant readiness (`VectorIndex::isReady()`), returning `200 {"status":"ok","checks":{"mysql":true,"qdrant":true}}` when healthy or `503` with per-dependency booleans when any dependency is unavailable. It exposes no credentials, connection strings, or exception details.
