@@ -108,6 +108,10 @@ Migrations must create relational schema and Qdrant collection setup must be rep
 
 SSE progress is delivered via MySQL polling: the SSE controller reads `workflow_runs`/`workflow_steps` status; the queue worker updates DB as it progresses. No Redis, broadcasting, or WebSockets are introduced.
 
+### 3.8 HTTP API Authentication (FR-07)
+
+The MVP HTTP API reuses Laravel's existing `web` session guard (cookie-based, `auth` middleware on the `api` route group) rather than stateless token/Sanctum authentication; stateless token auth is deferred to a later iteration.
+
 ## 4. Gap Table — Target vs MVP
 
 Update this table with actual status after implementation. “Planned” is not “implemented”.
