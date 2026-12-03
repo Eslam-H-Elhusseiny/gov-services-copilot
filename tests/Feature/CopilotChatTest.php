@@ -483,8 +483,8 @@ class CopilotChatTest extends TestCase
 
         $available = $component->budgetSummary['available_tokens'];
 
-        $component->assertSee(number_format($available) . ' left');
-        $component->assertSee(number_format($available) . ' tokens');
+        $component->assertSee(number_format($available).' left');
+        $component->assertSee(number_format($available).' tokens');
 
         $component->set('activeView', 'usage');
         $component->assertSee(number_format($available));
@@ -528,7 +528,8 @@ class CopilotChatTest extends TestCase
             'reserved_tokens' => 0,
         ]);
 
-        $this->app->instance(RunWorkflow::class, new class($user->id) {
+        $this->app->instance(RunWorkflow::class, new class($user->id)
+        {
             private int $userId;
 
             public function __construct(int $userId)
@@ -573,7 +574,8 @@ class CopilotChatTest extends TestCase
             'reserved_tokens' => 0,
         ]);
 
-        $this->app->instance(RunWorkflow::class, new class($user->id) {
+        $this->app->instance(RunWorkflow::class, new class($user->id)
+        {
             private int $userId;
 
             public function __construct(int $userId)
@@ -642,5 +644,140 @@ class CopilotChatTest extends TestCase
 
         $this->assertNull($component->budgetSummary);
         $this->assertDatabaseCount('user_budgets', 0);
+    }
+
+    public function test_guest_sees_unavailable_instead_of_fake_zero_in_sidebar(): void
+    {
+        $component = Livewire::test('copilot-chat');
+
+        $component->assertSee('unavailable');
+    }
+
+    public function test_guest_sees_unavailable_instead_of_fake_zero_in_topbar(): void
+    {
+        $component = Livewire::test('copilot-chat');
+
+        $component->assertSee('tokens unavailable');
+    }
+
+    public function test_usage_view_shows_dashes_instead_of_fake_zeros_for_guest(): void
+    {
+        $component = Livewire::test('copilot-chat');
+        $component->set('activeView', 'usage');
+
+        $component->assertSee('— to —');
+        $component->assertSee('—% of limit used');
+        $component->assertSee('— reserved');
+    }
+
+    public function test_authenticated_officer_sees_real_values_not_unavailable(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 10000,
+            'reserved_tokens' => 2000,
+        ]);
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+
+        $component->assertSee('238,000 left');
+        $component->assertSee('238,000 tokens');
+        $component->assertDontSee('unavailable');
+        $component->assertDontSee('tokens unavailable');
+    }
+
+    public function test_budget_refreshes_after_submit_situation_in_ui(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 0,
+            'reserved_tokens' => 0,
+        ]);
+
+        $this->app->instance(RunWorkflow::class, new class($user->id)
+        {
+            private int $userId;
+
+            public function __construct(int $userId)
+            {
+                $this->userId = $userId;
+            }
+
+            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                $budget = UserBudget::where('user_id', $this->userId)->first();
+                if ($budget !== null) {
+                    $budget->increment('consumed_tokens', 5000);
+                }
+
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
+                    responseText: 'draft',
+                    runId: $runId,
+                );
+            }
+        });
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+        $component->set('situationInput', 'Citizen needs a national ID replacement.')
+            ->call('submitSituation');
+
+        $component->assertSee('245,000 left');
+        $component->assertSee('245,000 tokens');
+    }
+
+    public function test_budget_refreshes_after_resume_clarification_in_ui(): void
+    {
+        $user = $this->officer();
+        UserBudget::create([
+            'user_id' => $user->id,
+            'period_start' => now()->startOfMonth()->toDateString(),
+            'period_end' => now()->endOfMonth()->toDateString(),
+            'budget_limit' => 250000,
+            'consumed_tokens' => 0,
+            'reserved_tokens' => 0,
+        ]);
+
+        $this->app->instance(RunWorkflow::class, new class($user->id)
+        {
+            private int $userId;
+
+            public function __construct(int $userId)
+            {
+                $this->userId = $userId;
+            }
+
+            public function resume(int $runId, int $userId, string $additionalInfo, ?string $model = null, int $limit = 5): WorkflowResult
+            {
+                $budget = UserBudget::where('user_id', $this->userId)->first();
+                if ($budget !== null) {
+                    $budget->increment('consumed_tokens', 3000);
+                }
+
+                return new WorkflowResult(
+                    finalState: WorkflowState::PendingApproval,
+                    stateHistory: [WorkflowState::NeedsInformation, WorkflowState::PendingApproval],
+                    responseText: 'updated',
+                    runId: $runId,
+                );
+            }
+        });
+
+        $component = Livewire::actingAs($user)->test('copilot-chat');
+        $component->lastWorkflowRunId = 1;
+        $component->set('clarificationInput', 'Additional details about the case.')
+            ->call('resumeClarification');
+
+        $component->assertSee('247,000 left');
+        $component->assertSee('247,000 tokens');
     }
 }

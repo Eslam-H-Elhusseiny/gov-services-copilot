@@ -246,10 +246,14 @@
                 <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-[#141414] border border-gray-200/80 dark:border-gray-800/80">
                     <div class="flex items-center justify-between text-[11px] mb-1 font-medium">
                         <span class="text-gray-500 dark:text-gray-400">Monthly Tokens</span>
-                        <span class="text-gray-800 dark:text-gray-200 font-mono">{{ number_format($this->budgetSummary['available_tokens'] ?? 0) }} left</span>
+                        @if ($this->budgetSummary === null)
+                            <span class="text-gray-400 font-mono">unavailable</span>
+                        @else
+                            <span class="text-gray-800 dark:text-gray-200 font-mono">{{ number_format($this->budgetSummary['available_tokens']) }} left</span>
+                        @endif
                     </div>
                     <div class="w-full bg-gray-200 dark:bg-gray-800 rounded-full h-1.5 overflow-hidden">
-                        <div class="bg-gradient-to-r from-blue-500 to-indigo-500 h-1.5 rounded-full" style="width: {{ 100 - ($this->budgetSummary['percentage_used'] ?? 0) }}%"></div>
+                        <div class="bg-gradient-to-r from-blue-500 to-indigo-500 h-1.5 rounded-full" style="width: {{ $this->budgetSummary === null ? 0 : (100 - $this->budgetSummary['percentage_used']) }}%"></div>
                     </div>
                 </div>
                 @endif
@@ -355,7 +359,13 @@
 
                 <!-- Remaining Quota (Hidden on very narrow mobile, visible from sm up) -->
                 <div class="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50">
-                    <span>{{ number_format($this->budgetSummary['available_tokens'] ?? 0) }} tokens</span>
+                    <span>
+                        @if ($this->budgetSummary === null)
+                            tokens unavailable
+                        @else
+                            {{ number_format($this->budgetSummary['available_tokens']) }} tokens
+                        @endif
+                    </span>
                 </div>
                 @endif
 
