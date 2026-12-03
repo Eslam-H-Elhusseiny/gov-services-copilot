@@ -33,6 +33,9 @@ class DatabaseSeeder extends Seeder
             password: env('SEED_OFFICER_PASSWORD', 'officer-password'),
             role: 'officer',
         );
+
+        // Seed verified model pricing for cost accounting (idempotent).
+        $this->call(ModelPricingSeeder::class);
     }
 
     /**

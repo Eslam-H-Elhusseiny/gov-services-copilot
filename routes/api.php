@@ -3,9 +3,12 @@
 use App\Http\Controllers\Api\BudgetController;
 use App\Http\Controllers\Api\CaseController;
 use App\Http\Controllers\Api\DocumentController;
+use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\RetrievalController;
 use App\Http\Controllers\Api\WorkflowRunController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/ready', [HealthController::class, 'ready']);
 
 Route::middleware(['web', 'auth', 'throttle:api'])->group(function () {
     Route::get('/cases', [CaseController::class, 'index']);

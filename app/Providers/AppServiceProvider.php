@@ -14,6 +14,7 @@ use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Document\Contracts\DocumentRepository;
 use App\Application\Copilot\Document\IngestDocument;
 use App\Application\Copilot\Llm\LlmProviderManager;
+use App\Application\Copilot\Observability\TraceStore;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Document\DocumentParser;
 use App\Domain\Copilot\Document\TextChunker;
@@ -31,6 +32,7 @@ use App\Infrastructure\Copilot\EloquentWorkflowRunStore;
 use App\Infrastructure\Copilot\Embedding\GeminiEmbeddingProvider;
 use App\Infrastructure\Copilot\Llm\GeminiProvider;
 use App\Infrastructure\Copilot\Llm\GroqProvider;
+use App\Infrastructure\Copilot\Observability\EloquentTraceStore;
 use App\Infrastructure\Copilot\Retrieval\MysqlKeywordSearch;
 use App\Infrastructure\Copilot\Vector\QdrantVectorIndex;
 use App\Models\Document;
@@ -94,6 +96,7 @@ class AppServiceProvider extends ServiceProvider
                 ],
                 $orderedGroq,
                 $app->make(BudgetService::class),
+                $app->make(TraceStore::class),
             );
         });
 
@@ -116,6 +119,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(VectorIndex::class, fn ($app) => new QdrantVectorIndex($app['config']['vector']));
 
         $this->app->bind(KeywordSearch::class, MysqlKeywordSearch::class);
+
+        $this->app->bind(TraceStore::class, EloquentTraceStore::class);
 
         $this->app->singleton(DocumentRepository::class, EloquentDocumentRepository::class);
 

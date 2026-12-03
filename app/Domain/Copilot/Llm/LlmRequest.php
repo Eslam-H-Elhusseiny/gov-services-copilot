@@ -12,6 +12,7 @@ final readonly class LlmRequest
      * @param  int|null  $workflowRunId  Workflow run for ledger attribution.
      * @param  string|null  $step  Workflow step name for ledger attribution.
      * @param  int  $attemptNumber  Sequential attempt number across retries/fallback.
+     * @param  string|null  $correlationId  Workflow correlation ID for end-to-end tracing.
      */
     public function __construct(
         public string $model,
@@ -24,5 +25,6 @@ final readonly class LlmRequest
         public ?int $workflowRunId = null,
         public ?string $step = null,
         public int $attemptNumber = 0,
+        public ?string $correlationId = null,
     ) {}
 }

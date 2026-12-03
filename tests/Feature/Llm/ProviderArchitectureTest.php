@@ -255,6 +255,64 @@ class ProviderArchitectureTest extends TestCase
         $this->assertSame(0, $response->usage->outputTokens);
     }
 
+    public function test_groq_usage_maps_openai_compatible_prompt_completion_tokens(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+                'usage' => ['prompt_tokens' => 11, 'completion_tokens' => 22, 'total_tokens' => 33],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertSame(11, $response->usage->inputTokens);
+        $this->assertSame(22, $response->usage->outputTokens);
+    }
+
+    public function test_groq_usage_falls_back_to_input_output_tokens(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+                'usage' => ['input_tokens' => 5, 'output_tokens' => 6],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertSame(5, $response->usage->inputTokens);
+        $this->assertSame(6, $response->usage->outputTokens);
+    }
+
+    public function test_groq_usage_prefers_prompt_tokens_over_input_tokens(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+                'usage' => ['prompt_tokens' => 100, 'completion_tokens' => 200, 'input_tokens' => 1, 'output_tokens' => 2],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertSame(100, $response->usage->inputTokens);
+        $this->assertSame(200, $response->usage->outputTokens);
+    }
+
+    public function test_groq_missing_usage_returns_null(): void
+    {
+        Http::fake([
+            'api.groq.com/*' => Http::response([
+                'choices' => [['message' => ['content' => 'x'], 'finish_reason' => 'stop']],
+            ]),
+        ]);
+
+        $response = app(GroqProvider::class)->generate($this->textRequest());
+
+        $this->assertNull($response->usage);
+    }
+
     public function test_structured_output_validation_accepts_valid_and_rejects_invalid(): void
     {
         $schema = ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'age' => ['type' => 'integer']], 'required' => ['name', 'age']];

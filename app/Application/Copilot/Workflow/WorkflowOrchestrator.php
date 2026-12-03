@@ -40,11 +40,14 @@ class WorkflowOrchestrator
 
     private int $stepCount = 0;
 
+    private ?string $correlationId = null;
+
     public function run(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
     {
         $state = WorkflowState::Received;
         $history = [$state];
         $this->stepCount = $this->persistedStepCount($runId);
+        $this->correlationId = $this->resolveCorrelationId($runId);
 
         try {
             $state = $this->advance($runId, $state, WorkflowState::EligibilityCheck, $history);
@@ -56,7 +59,7 @@ class WorkflowOrchestrator
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId));
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId, $this->correlationId));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -118,6 +121,7 @@ class WorkflowOrchestrator
         $state = WorkflowState::NeedsInformation;
         $history = [$state];
         $this->stepCount = $this->persistedStepCount($runId);
+        $this->correlationId = $this->resolveCorrelationId($runId);
 
         try {
             if ($this->stepCount >= $this->maxSteps()) {
@@ -141,7 +145,7 @@ class WorkflowOrchestrator
                 return $this->safeRefusal($runId, $state, $history, $outcome->chunks, $assessment['reason']);
             }
 
-            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId));
+            $eligibility = $this->runWithTimeout('eligibility', fn () => $this->eligibilityAgent->analyze($question, $outcome->chunks, $userId, $runId, $this->correlationId));
             $this->store->appendStep($runId, 'agent', 'eligibility_identifier', ['question' => $question], [
                 'sufficient' => $eligibility['sufficient'],
                 'missing' => $eligibility['missing'],
@@ -202,7 +206,7 @@ class WorkflowOrchestrator
     {
         try {
             $state = $this->advance($runId, $state, WorkflowState::ResponseDrafting, $history);
-            $llmResponse = $this->runWithTimeout('drafting', fn () => $this->drafterAgent->draft($question, $chunks, $model, $userId, $runId));
+            $llmResponse = $this->runWithTimeout('drafting', fn () => $this->drafterAgent->draft($question, $chunks, $model, $userId, $runId, $this->correlationId));
             $this->store->appendStep($runId, 'agent', 'response_drafter', ['question' => $question, 'model' => $model], [
                 'provider' => $llmResponse->provider,
                 'model' => $llmResponse->model,
@@ -403,6 +407,15 @@ class WorkflowOrchestrator
             }
 
             throw $e;
+        }
+    }
+
+    private function resolveCorrelationId(int $runId): ?string
+    {
+        try {
+            return WorkflowRun::find($runId)?->correlation_id;
+        } catch (Throwable) {
+            return null;
         }
     }
 

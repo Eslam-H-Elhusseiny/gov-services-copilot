@@ -141,7 +141,10 @@ final class GroqProvider implements LlmProvider
         }
 
         $usage = isset($json['usage'])
-            ? new TokenUsage($json['usage']['input_tokens'] ?? null, $json['usage']['output_tokens'] ?? null)
+            ? new TokenUsage(
+                $json['usage']['prompt_tokens'] ?? $json['usage']['input_tokens'] ?? null,
+                $json['usage']['completion_tokens'] ?? $json['usage']['output_tokens'] ?? null,
+            )
             : null;
 
         return new LlmResponse(

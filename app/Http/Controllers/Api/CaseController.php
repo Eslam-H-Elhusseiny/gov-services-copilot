@@ -59,16 +59,25 @@ class CaseController extends Controller
 
         $payload['workflow'] = WorkflowRunResource::make($workflowRun->fresh())->resolve();
 
-        return response()->json($payload, 201);
+        return response()->json($payload, 201)
+            ->header('X-Correlation-Id', (string) $workflowRun->correlation_id);
     }
 
-    public function show(ServiceCase $case): ServiceCaseResource
+    public function show(ServiceCase $case): JsonResponse
     {
         Gate::authorize('view', $case);
 
         $case->load(['messages', 'workflowRuns.approvals', 'workflowRuns.steps']);
 
-        return ServiceCaseResource::make($case);
+        $response = ServiceCaseResource::make($case)->response();
+
+        $correlationId = $case->workflowRuns->first()?->correlation_id;
+
+        if ($correlationId !== null && $correlationId !== '') {
+            $response->header('X-Correlation-Id', (string) $correlationId);
+        }
+
+        return $response;
     }
 
     public function destroy(Request $request, ServiceCase $case, DeleteCase $delete): JsonResponse
