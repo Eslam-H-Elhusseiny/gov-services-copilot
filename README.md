@@ -147,6 +147,42 @@ Open the application through its configured local URL and sign in using the avai
 
 Refer to the setup instructions and environment configuration for any additional initialization steps.
 
+## Authentication and Roles
+
+The system uses Laravel Fortify for authentication. Two roles are available:
+
+| Role    | Can Do                                      | Cannot Do                            |
+| ------- | ------------------------------------------- | ------------------------------------ |
+| **Officer** | Create consultations, view own cases, approve/reject own workflow runs | View any case, create/manage documents |
+| **Admin**   | View any case, view/create/archive documents | Create consultations                   |
+
+### Demo Accounts
+
+Running `php artisan migrate --seed` creates two demo accounts:
+
+| Role    | Email                      | Password (default)           |
+| ------- | -------------------------- | ---------------------------- |
+| Admin   | `admin@example.com`        | `admin-password`             |
+| Officer | `officer@example.com`      | `officer-password`           |
+
+Override credentials via environment variables:
+
+```
+SEED_ADMIN_EMAIL=admin@example.com
+SEED_ADMIN_PASSWORD=admin-password
+SEED_OFFICER_EMAIL=officer@example.com
+SEED_OFFICER_PASSWORD=officer-password
+```
+
+Existing users are never overwritten when the seeder is rerun — passwords and roles are preserved.
+
+Sign in through the login page at `/login` using either demo account.
+
+### Server-Side Authorization
+
+All authorization is enforced server-side via Laravel Gate policies (`CopilotPolicy`, `DocumentPolicy`). UI visibility never substitutes for a backend permission check. Unauthorized requests are rejected with a 403 response.
+
+
 ## AI Providers
 
 The system uses a provider abstraction to separate application logic from individual AI providers.
