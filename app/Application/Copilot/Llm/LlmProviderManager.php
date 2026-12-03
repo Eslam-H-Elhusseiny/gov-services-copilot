@@ -224,6 +224,7 @@ final class LlmProviderManager
             $request->workflowRunId,
             $request->step,
             $request->attemptNumber,
+            $request->correlationId,
         );
     }
 

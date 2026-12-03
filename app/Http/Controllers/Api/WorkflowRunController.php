@@ -14,13 +14,15 @@ use RuntimeException;
 
 class WorkflowRunController extends Controller
 {
-    public function show(WorkflowRun $run): WorkflowRunResource
+    public function show(WorkflowRun $run): JsonResponse
     {
         Gate::authorize('view', $run->serviceCase);
 
         $run->load(['serviceCase', 'steps', 'approvals']);
 
-        return WorkflowRunResource::make($run);
+        return WorkflowRunResource::make($run)
+            ->response()
+            ->header('X-Correlation-Id', (string) $run->correlation_id);
     }
 
     public function approve(Request $request, WorkflowRun $run, ApproveResponse $approve): JsonResponse
@@ -57,7 +59,8 @@ class WorkflowRunController extends Controller
 
         return WorkflowRunResource::make($run->fresh(['steps', 'approvals']))
             ->response()
-            ->setStatusCode(200);
+            ->setStatusCode(200)
+            ->header('X-Correlation-Id', (string) $run->correlation_id);
     }
 
     private function dispatchApproval(Request $request, WorkflowRun $run, ApproveResponse $approve, ?string $editedContent): JsonResponse
@@ -70,6 +73,7 @@ class WorkflowRunController extends Controller
 
         return WorkflowRunResource::make($run->fresh(['steps', 'approvals']))
             ->response()
-            ->setStatusCode(200);
+            ->setStatusCode(200)
+            ->header('X-Correlation-Id', (string) $run->correlation_id);
     }
 }

@@ -42,7 +42,7 @@ TXT;
      * @param  array<int, RetrievedChunk>  $chunks
      * @return array{sufficient: bool, missing: list<string>}
      */
-    public function analyze(string $question, array $chunks = [], int $userId = 0, int $workflowRunId = 0): array
+    public function analyze(string $question, array $chunks = [], int $userId = 0, int $workflowRunId = 0, ?string $correlationId = null): array
     {
         $trimmed = trim($question);
 
@@ -76,6 +76,7 @@ TXT;
             workflowRunId: $workflowRunId > 0 ? $workflowRunId : null,
             step: 'eligibility_identifier',
             attemptNumber: 1,
+            correlationId: $correlationId,
         );
 
         try {

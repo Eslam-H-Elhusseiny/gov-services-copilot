@@ -31,7 +31,7 @@ TXT;
     /**
      * @param  array<int, RetrievedChunk>  $chunks
      */
-    public function draft(string $question, array $chunks, ?string $model = null, int $userId = 0, int $workflowRunId = 0): LlmResponse
+    public function draft(string $question, array $chunks, ?string $model = null, int $userId = 0, int $workflowRunId = 0, ?string $correlationId = null): LlmResponse
     {
         $evidenceLines = [];
 
@@ -54,6 +54,7 @@ TXT;
             workflowRunId: $workflowRunId > 0 ? $workflowRunId : null,
             step: 'response_drafter',
             attemptNumber: 1,
+            correlationId: $correlationId,
         );
 
         return $this->llm->generate($request);
