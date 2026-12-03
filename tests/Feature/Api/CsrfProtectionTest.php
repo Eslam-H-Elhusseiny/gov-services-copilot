@@ -139,6 +139,16 @@ class CsrfProtectionTest extends TestCase
         $this->assertSame('ok', $response->getContent());
     }
 
+    public function test_delete_without_token_is_rejected(): void
+    {
+        $request = $this->request('DELETE');
+        $request->setLaravelSession($this->makeSession());
+
+        $this->expectException(TokenMismatchException::class);
+
+        $this->middleware()->handle($request, fn () => new Response('ok'));
+    }
+
     public function test_api_routes_use_web_group(): void
     {
         // The `web` group (Illuminate\Foundation\Configuration\Middleware) includes

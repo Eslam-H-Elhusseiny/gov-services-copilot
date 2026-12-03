@@ -338,4 +338,70 @@ class CopilotApiTest extends TestCase
 
         $this->assertSame(1, Approval::where('workflow_run_id', $runId)->count());
     }
+
+    public function test_officer_can_view_own_run(): void
+    {
+        $officer = $this->officer();
+        ['run_id' => $runId] = $this->pendingRun($officer, 'Draft body');
+
+        $this->actingAs($officer)->getJson('/api/workflow-runs/'.$runId)
+            ->assertStatus(200)
+            ->assertJsonPath('data.id', $runId)
+            ->assertJsonPath('data.current_state', WorkflowState::PendingApproval->value)
+            ->assertJsonPath('data.draft_response', 'Draft body');
+    }
+
+    public function test_officer_cannot_view_another_officers_run(): void
+    {
+        $intruder = $this->officer();
+        ['run_id' => $runId] = $this->pendingRun($this->officer());
+
+        $this->actingAs($intruder)->getJson('/api/workflow-runs/'.$runId)->assertStatus(403);
+    }
+
+    public function test_unauthenticated_run_show_returns_401(): void
+    {
+        ['run_id' => $runId] = $this->pendingRun($this->officer());
+
+        $this->getJson('/api/workflow-runs/'.$runId)->assertStatus(401);
+    }
+
+    public function test_admin_can_view_document_status(): void
+    {
+        $document = $this->document();
+
+        $this->actingAs($this->admin())->getJson('/api/documents/'.$document->id.'/status')
+            ->assertStatus(200)
+            ->assertJsonPath('id', $document->id)
+            ->assertJsonPath('latest_version.status', 'indexed');
+    }
+
+    public function test_officer_cannot_view_document_status(): void
+    {
+        $document = $this->document();
+
+        $this->actingAs($this->officer())->getJson('/api/documents/'.$document->id.'/status')->assertStatus(403);
+    }
+
+    public function test_unauthenticated_document_status_returns_401(): void
+    {
+        $document = $this->document();
+
+        $this->getJson('/api/documents/'.$document->id.'/status')->assertStatus(401);
+    }
+
+    public function test_missing_case_returns_404(): void
+    {
+        $this->actingAs($this->officer())->getJson('/api/cases/999999')->assertStatus(404);
+    }
+
+    public function test_missing_run_returns_404(): void
+    {
+        $this->actingAs($this->officer())->getJson('/api/workflow-runs/999999')->assertStatus(404);
+    }
+
+    public function test_missing_document_returns_404(): void
+    {
+        $this->actingAs($this->admin())->getJson('/api/documents/999999/status')->assertStatus(404);
+    }
 }

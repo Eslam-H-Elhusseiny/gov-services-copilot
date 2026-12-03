@@ -112,7 +112,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ServiceCase'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ServiceCase'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -158,7 +161,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WorkflowRun'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -184,7 +190,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WorkflowRun'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -225,7 +234,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WorkflowRun'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -266,7 +278,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/WorkflowRun'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/WorkflowRun'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
