@@ -19,11 +19,31 @@ tags:
   - name: Retrieval
   - name: Budget
   - name: Documents
+  - name: Health
 
 security:
   - sessionCookie: []
 
 paths:
+  /ready:
+    get:
+      tags: [Health]
+      summary: Readiness probe
+      description: Public readiness probe. Returns 200 when MySQL and Qdrant are ready, 503 otherwise.
+      security: []
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
   /cases:
     get:
       tags: [Cases]
@@ -465,6 +485,19 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
 
   schemas:
+    ReadyResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, error]
+        checks:
+          type: object
+          properties:
+            mysql:
+              type: boolean
+            qdrant:
+              type: boolean
     ErrorResponse:
       type: object
       properties:

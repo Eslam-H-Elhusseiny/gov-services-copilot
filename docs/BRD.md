@@ -234,7 +234,7 @@ The system shall trace workflow execution and account for AI token usage and cos
 - The assigned variant is Government (D4) with Cost Governor (T3).
 - An officer enters the citizen's situation; citizens do not use the application directly.
 - The corpus contains at least 30 public or synthetic documents and 150+ pages; no real personal data is used.
-- Stack: Laravel 13, PHP, Blade, Livewire, MySQL, Qdrant, Docker Compose; hosted providers planned: Groq and Gemini.
+- Stack: Laravel 13, PHP, Blade, Livewire, MySQL, Qdrant, Docker Compose; hosted providers: Groq and Gemini.
 - Laravel Fortify is the authentication backend.
 - The application is a modular monolith; agents are components within the application, not separate deployed services.
 - The MVP is time-boxed to approximately 40 focused hours / 12 calendar days.
@@ -258,14 +258,14 @@ The system shall trace workflow execution and account for AI token usage and cos
 
 Update the status and evidence columns only after implementation and verification.
 
-| Requirement | Planned evidence                                                     | Status      |
-| ----------- | -------------------------------------------------------------------- | ----------- |
-| FR-01       | Ingestion tests, document status UI, metadata/version records        | Not started |
-| FR-02       | Retrieval integration tests, citation examples, retrieval ADR        | Not started |
-| FR-03       | Golden dataset, runnable harness, `docs/EVALUATION.md` results       | Not started |
-| FR-04       | Agent/tool contracts, allowlists, contract tests                     | Not started |
-| FR-05       | State-machine tests, approval audit, Run ID trace                    | Not started |
-| FR-06       | SSE demo, cancellation test, provider limitations note               | Not started |
-| FR-07       | UI walkthrough, OpenAPI document, ownership tests                    | Not started |
-| FR-08       | Fortify auth flow, role/Policy tests                                 | Not started |
-| FR-09       | Trace records, cost query, admin spend view, health/readiness checks | Not started |
+| Requirement | Evidence                                                                    | Status      |
+| ----------- | --------------------------------------------------------------------------- | ----------- |
+| FR-01       | Ingestion tests, document status UI, metadata/version records               | Implemented |
+| FR-02       | Retrieval integration tests, citation examples, retrieval ADR               | Implemented |
+| FR-03       | Baseline results in `docs/EVALUATION.md`; dataset files included repository | Implemented |
+| FR-04       | Agent/tool contracts, allowlists, contract tests                            | Implemented |
+| FR-05       | State-machine tests, approval audit, Run ID trace                           | Implemented |
+| FR-06       | SSE tests, cancellation test, provider limitations note                     | Implemented |
+| FR-07       | UI walkthrough, OpenAPI document, ownership tests                           | Implemented |
+| FR-08       | Fortify auth flow, role/Policy tests                                        | Implemented |
+| FR-09       | Trace records, cost query, health/readiness checks                          | Implemented |

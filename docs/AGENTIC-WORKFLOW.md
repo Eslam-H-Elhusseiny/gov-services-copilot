@@ -1,6 +1,6 @@
 # Gov Services Copilot — Agentic Workflow
 
-**Status:** Design documented — implementation pending  
+**Status:** Design and implementation documented
 **Required by:** ITI-task.md FR-4, FR-5, FR-6, ADR-002  
 **Date:** 2026-11-22
 
@@ -10,7 +10,7 @@
 
 This document documents the agentic workflow design for Gov Services Copilot: the orchestrator, the three specialized agents, their tools, the state machine, and the approval lifecycle. It is consistent with `docs/BRD.md`, `docs/SYSTEM-DESIGN.md`, `docs/ARCHITECTURE.md`, and `docs/adr/ADR-002`.
 
-No agent code has been implemented yet. This document describes the intended design.
+The agents, tools, and state machine are implemented. This document describes the implemented design.
 
 ---
 

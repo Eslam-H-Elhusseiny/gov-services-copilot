@@ -39,18 +39,18 @@ A production-scale version could include:
 
 ### 3.1 Selected Stack
 
-| Layer            | MVP choice                                                         | Rationale                                                                                                                               |
-| ---------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend          | Laravel 13 / PHP                                                   | User's selected stack and integrated web/API framework                                                                                  |
-| UI               | Blade + Livewire                                                   | Minimal server-driven UI; no separate SPA                                                                                               |
-| Authentication   | Laravel Fortify                                                    | Authentication backend with custom role authorization                                                                                   |
-| Relational store | MySQL                                                              | Cases, users, document metadata, traces, budgets, audit                                                                                 |
-| Vector store     | Qdrant                                                             | Dense vector retrieval                                                                                                                  |
-| Keyword search   | MySQL Full-Text Search                                             | Avoid a separate search service in MVP                                                                                                  |
-| Queue            | Laravel database queue + dedicated `worker` container              | Avoid adding Redis as a required service; separate `worker` service reuses the PHP app image and runs `php artisan queue:work database` |
-| Runtime          | Docker Compose                                                     | Reproducible setup on another Docker-capable machine                                                                                    |
-| AI providers     | Groq and Gemini planned                                            | Two hosted implementations; verify required capabilities                                                                                |
-| AI integration   | Laravel AI SDK where suitable, behind application-owned interfaces | Use framework capabilities without leaking SDK types into core layers                                                                   |
+| Layer            | MVP choice                                            | Rationale                                                                                                                               |
+| ---------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend          | Laravel 13 / PHP                                      | User's selected stack and integrated web/API framework                                                                                  |
+| UI               | Blade + Livewire                                      | Minimal server-driven UI; no separate SPA                                                                                               |
+| Authentication   | Laravel Fortify                                       | Authentication backend with custom role authorization                                                                                   |
+| Relational store | MySQL                                                 | Cases, users, document metadata, traces, budgets, audit                                                                                 |
+| Vector store     | Qdrant                                                | Dense vector retrieval                                                                                                                  |
+| Keyword search   | MySQL Full-Text Search                                | Avoid a separate search service in MVP                                                                                                  |
+| Queue            | Laravel database queue + dedicated `worker` container | Avoid adding Redis as a required service; separate `worker` service reuses the PHP app image and runs `php artisan queue:work database` |
+| Runtime          | Docker Compose                                        | Reproducible setup on another Docker-capable machine                                                                                    |
+| AI providers     | Groq and Gemini implemented                           | Two hosted implementations; required capabilities verified                                                                              |
+| AI integration   | Application-owned provider contracts (Groq, Gemini)   | Use framework capabilities without leaking SDK types into core layers                                                                   |
 
 ### 3.2 Logical Components
 
@@ -90,7 +90,7 @@ Use provider/model pricing configuration with an effective date. Store estimates
 
 One application-owned provider contract must cover completion with structured output, token-level streaming, and tool/function calling. Embeddings are covered by a separate contract. Generation and embedding capabilities are behind separate interfaces: `CompletionProvider` and `EmbeddingProvider`. Groq and Gemini must both be working `CompletionProvider` implementations — neither is assumed to support embeddings. Embedding support is selected and verified independently and may come from a different provider than completion.
 
-After verifying provider capabilities, choose Laravel AI SDK if it supports the required operations for both providers; otherwise implement minimal HTTP-based Infrastructure adapters. Do not install multiple SDKs unnecessarily. All provider SDK/HTTP code stays inside Infrastructure adapters; Domain and Application depend only on the interfaces.
+Groq and Gemini are implemented as Infrastructure adapters behind the application-owned provider contracts. Do not install multiple SDKs unnecessarily. All provider SDK/HTTP code stays inside Infrastructure adapters; Domain and Application depend only on the interfaces.
 
 At least two working completion implementations are mandatory (Groq and Gemini). Before implementation, verify actual capabilities: text generation, streaming, tool/function calling, structured output, token usage reporting, and embeddings (separately). If a provider lacks a capability, expose the limitation explicitly and define routing/fallback behavior without changing business logic.
 
@@ -106,15 +106,24 @@ Migrations must create relational schema and Qdrant collection setup must be rep
 
 `docker compose up` should start the web application, MySQL, Qdrant, and required worker process(es). Provide a seed/ingest command, complete `.env.example`, and no committed secrets. Confirm clean-machine startup before submission.
 
-SSE progress is delivered via MySQL polling: the SSE controller reads `workflow_runs`/`workflow_steps` status; the queue worker updates DB as it progresses. No Redis, broadcasting, or WebSockets are introduced.
+SSE progress is delivered by polling the `workflow_run_events` table; the SSE controller streams persisted events (sequence, type, payload) and supports `Last-Event-ID` reconnection. It stops after a terminal workflow state.
 
-### 3.8 HTTP API Authentication (FR-07)
+### 3.8 Real-Time Streaming (SSE)
+
+- Endpoint: `GET /api/workflows/{workflowRun}/stream` (authenticated, owner-only).
+- Reconnection: clients send `Last-Event-ID` (or `?last_event_id=`) with the last received sequence; the controller resumes from the next sequence.
+- Events are polled from `workflow_run_events` every ~500 ms, up to 120 polls (~60 s). The stream ends when the run reaches a terminal state.
+- Event types: `workflow.started`, `agent.started`, `agent.completed`, `workflow.needs_information`, `workflow.failed`, `workflow.cancelled`, `llm.token`, and `workflow.completed`.
+- SSE frame format: `id: <sequence>`, `event: <type>`, `data: {"sequence":...,"type":...,"payload":...,"created_at":...}`.
+- `llm.token` payload: `{"delta": "..."}`; other payloads are type-specific (for example, `agent.started` carries `agent` and `state`).
+
+### 3.9 HTTP API Authentication (FR-07)
 
 The MVP HTTP API reuses Laravel's existing `web` session guard (cookie-based, `auth` middleware on the `api` route group) rather than stateless token/Sanctum authentication; stateless token auth is deferred to a later iteration.
 
 ## 4. Gap Table — Target vs MVP
 
-Update this table with actual status after implementation. “Planned” is not “implemented”.
+Status values reflect the actual implementation and evidence.
 
 | Target component               | MVP implementation                            | Why deferred / limitation                     | Interim mitigation                                          | Effort/cost to close                          |
 | ------------------------------ | --------------------------------------------- | --------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------- |
@@ -149,8 +158,9 @@ Additional decisions to record if implementation materially changes: provider se
 - MySQL custom tracing is inspectable but is not a substitute for a full distributed observability platform.
 - A single Compose deployment is for assessment portability, not a claim of high availability.
 - Synthetic government documents must be clearly labeled as fictional and must not be presented as real Egyptian law.
+- Synthetic document chunk metadata can lag behind the chunk text; a displayed section title may not appear in the chunk text. For example, the synthetic Birth Registration document produced a block with section `2. Eligibility` whose text does not contain that heading.
 
-### 3.9 Observability & Cost Monitoring (FR-09)
+### Observability & Cost Monitoring (FR-09)
 
 **Correlation ID.** A correlation ID (`GSC-CORR-…`) is generated once per workflow run in `SubmitConsultation` and stored in `workflow_runs.correlation_id` (the source of truth). `WorkflowOrchestrator` reads it at the start of `run()`/`resume()` and threads it through the agents into every `LlmRequest.correlationId`; `LlmProviderManager` preserves it across provider retries and fallback (`withModel`). Run-scoped API responses return an `X-Correlation-Id` header, and the Workflow Execution Trace UI displays it.
 
