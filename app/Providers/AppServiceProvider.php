@@ -16,6 +16,7 @@ use App\Application\Copilot\Document\IngestDocument;
 use App\Application\Copilot\Llm\LlmProviderManager;
 use App\Application\Copilot\Observability\TraceStore;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
+use App\Application\Copilot\Workflow\WorkflowEventPublisher;
 use App\Domain\Copilot\Document\DocumentParser;
 use App\Domain\Copilot\Document\TextChunker;
 use App\Domain\Copilot\Document\TextCleaner;
@@ -35,6 +36,7 @@ use App\Infrastructure\Copilot\Llm\GroqProvider;
 use App\Infrastructure\Copilot\Observability\EloquentTraceStore;
 use App\Infrastructure\Copilot\Retrieval\MysqlKeywordSearch;
 use App\Infrastructure\Copilot\Vector\QdrantVectorIndex;
+use App\Infrastructure\Copilot\Workflow\DatabaseWorkflowEventPublisher;
 use App\Models\Document;
 use App\Models\ServiceCase;
 use App\Models\WorkflowRun;
@@ -55,6 +57,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(CaseRepository::class, EloquentCaseRepository::class);
         $this->app->bind(WorkflowRunStore::class, EloquentWorkflowRunStore::class);
+        $this->app->bind(WorkflowEventPublisher::class, DatabaseWorkflowEventPublisher::class);
         $this->app->bind(BudgetRepository::class, EloquentBudgetRepository::class);
 
         $this->app->singleton(GroqProvider::class, fn ($app) => new GroqProvider($app['config']['ai.providers.groq']));

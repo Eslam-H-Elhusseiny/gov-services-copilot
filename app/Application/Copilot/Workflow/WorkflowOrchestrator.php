@@ -12,11 +12,14 @@ use App\Application\Copilot\Contracts\WorkflowRunStore;
 use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Domain\Copilot\Budget\BudgetExceededException;
 use App\Domain\Copilot\Llm\LlmProviderException;
+use App\Domain\Copilot\Llm\LlmStreamChunk;
 use App\Domain\Copilot\Retrieval\RetrievedChunk;
 use App\Domain\Copilot\WorkflowState;
 use App\Domain\Copilot\WorkflowStateMachine;
+use App\Models\UserBudget;
 use App\Models\WorkflowRun;
 use App\Models\WorkflowStep;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Throwable;
 
@@ -338,6 +341,253 @@ class WorkflowOrchestrator
     /**
      * @param  list<WorkflowState>  $history
      */
+    public function runForRun(
+        WorkflowRun $run,
+        int $userId,
+        string $question,
+        ?string $model = null,
+        ?WorkflowEventPublisher $publisher = null,
+        int $limit = 5,
+    ): WorkflowResult {
+        $state = WorkflowState::Received;
+        $history = [$state];
+        $correlationId = (string) $run->correlation_id;
+
+        $emit = static function (string $type, array $payload = []) use ($publisher, $run, $correlationId): void {
+            if ($publisher !== null) {
+                $publisher->publish($run->id, $type, array_merge(['correlation_id' => $correlationId], $payload));
+            }
+        };
+
+        $isCancelled = static function () use ($run): bool {
+            $fresh = WorkflowRun::query()->select(['cancellation_requested_at', 'current_state'])->find($run->id);
+
+            return $fresh === null
+                || $fresh->cancellation_requested_at !== null
+                || $fresh->current_state === WorkflowState::Cancelled->value;
+        };
+
+        $transitionRun = function (WorkflowState $from, WorkflowState $to) use ($run, &$history): WorkflowState {
+            $next = $this->advance($run->id, $from, $to, $history);
+            $run->current_state = $next->value;
+            if ($next === WorkflowState::EligibilityCheck && $run->started_at === null) {
+                $run->started_at = now();
+            }
+            if (in_array($next, [WorkflowState::PendingApproval, WorkflowState::NeedsInformation, WorkflowState::Failed, WorkflowState::Cancelled], true)) {
+                $run->completed_at = now();
+            }
+            $run->save();
+
+            return $next;
+        };
+
+        $cancelRun = function (WorkflowState $from) use ($run, $userId, $transitionRun, $emit, &$history): WorkflowResult {
+            $state = $this->stateMachine->canTransition($from, WorkflowState::Cancelled)
+                ? $transitionRun($from, WorkflowState::Cancelled)
+                : WorkflowState::Cancelled;
+
+            if ($run->reserved_tokens > 0) {
+                UserBudget::where('user_id', $userId)
+                    ->where('reserved_tokens', '>=', $run->reserved_tokens)
+                    ->decrement('reserved_tokens', $run->reserved_tokens);
+                $run->reserved_tokens = 0;
+                $run->save();
+            }
+
+            $emit('workflow.cancelled', ['state' => $state->value]);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: 'Workflow cancelled by officer.',
+            );
+        };
+
+        $emit('workflow.started', ['run_uuid' => $run->run_uuid, 'state' => $state->value]);
+
+        try {
+            if ($isCancelled()) {
+                return $cancelRun($state);
+            }
+
+            $state = $transitionRun($state, WorkflowState::EligibilityCheck);
+            $emit('agent.started', ['agent' => 'EligibilityIdentifierAgent', 'state' => $state->value]);
+            $eligibility = $this->eligibilityAgent->analyze($question);
+            $emit('agent.completed', ['agent' => 'EligibilityIdentifierAgent', 'sufficient' => $eligibility['sufficient']]);
+
+            if (! $eligibility['sufficient']) {
+                $state = $transitionRun($state, WorkflowState::NeedsInformation);
+                $text = 'Additional information is required before proceeding: '.implode(' ', $eligibility['missing']);
+                $emit('workflow.needs_information', ['state' => $state->value, 'missing' => $eligibility['missing']]);
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: $text,
+                    missingInformation: $eligibility['missing'],
+                );
+            }
+
+            if ($isCancelled()) {
+                return $cancelRun($state);
+            }
+
+            $state = $transitionRun($state, WorkflowState::ProcedureResolution);
+            $emit('agent.started', ['agent' => 'ProcedureResolverAgent', 'state' => $state->value]);
+            $resolution = $this->procedureAgent->resolve($userId, $question, $limit);
+            $emit('agent.completed', ['agent' => 'ProcedureResolverAgent', 'status' => $resolution['status']->value]);
+
+            if ($resolution['status'] === AnswerStatus::ClarificationRequired) {
+                $state = $transitionRun($state, WorkflowState::NeedsInformation);
+                $emit('workflow.needs_information', ['state' => $state->value, 'reason' => $resolution['reason']]);
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: 'The available regulatory guidance is incomplete or contains conflicting versions. Please clarify the missing details.',
+                    evidence: $resolution['chunks'],
+                    missingInformation: [$resolution['reason']],
+                );
+            }
+
+            if ($resolution['status'] === AnswerStatus::Refused) {
+                $state = $transitionRun($state, WorkflowState::Failed);
+                $emit('workflow.failed', ['state' => $state->value, 'error' => $resolution['reason']]);
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: 'I do not have enough verified regulatory evidence to answer this request.',
+                    evidence: $resolution['chunks'],
+                    error: $resolution['reason'],
+                );
+            }
+
+            if ($isCancelled()) {
+                return $cancelRun($state);
+            }
+
+            $state = $transitionRun($state, WorkflowState::ResponseDrafting);
+            $emit('agent.started', ['agent' => 'ResponseDrafterAgent', 'state' => $state->value]);
+
+            $llmResponse = $this->drafterAgent->draftStream(
+                question: $question,
+                chunks: $resolution['chunks'],
+                onChunk: static function (LlmStreamChunk $chunk) use ($emit): void {
+                    if ($chunk->delta !== '') {
+                        $emit('llm.token', ['delta' => $chunk->delta]);
+                    }
+                },
+                shouldCancel: $isCancelled,
+                model: $model,
+            );
+
+            if ($isCancelled()) {
+                return $cancelRun($state);
+            }
+
+            $emit('agent.completed', [
+                'agent' => 'ResponseDrafterAgent',
+                'provider' => $llmResponse->provider,
+                'model' => $llmResponse->model,
+            ]);
+
+            if (trim((string) $llmResponse->text) === '') {
+                Log::warning('Workflow response drafting returned empty content.', [
+                    'workflow_run_id' => $run->id,
+                    'correlation_id' => $correlationId,
+                    'stage' => $state->value,
+                    'provider' => $llmResponse->provider,
+                    'model' => $llmResponse->model,
+                ]);
+                $state = $transitionRun($state, WorkflowState::Failed);
+                $emit('workflow.failed', [
+                    'state' => $state->value,
+                    'error' => "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+                ]);
+                $this->recordStepError($run->id, 'Empty LLM response.');
+
+                return new WorkflowResult(
+                    finalState: $state,
+                    stateHistory: $history,
+                    responseText: "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+                    evidence: $resolution['chunks'],
+                    provider: $llmResponse->provider,
+                    model: $llmResponse->model,
+                    error: 'Empty LLM response.',
+                );
+            }
+
+            $run->draft_response = $llmResponse->text;
+            $state = $transitionRun($state, WorkflowState::PendingApproval);
+            $emit('workflow.completed', [
+                'state' => $state->value,
+                'provider' => $llmResponse->provider,
+                'model' => $llmResponse->model,
+            ]);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: (string) $llmResponse->text,
+                evidence: $resolution['chunks'],
+                provider: $llmResponse->provider,
+                model: $llmResponse->model,
+            );
+        } catch (LlmProviderException $e) {
+            if ($isCancelled() || str_contains($e->getMessage(), 'Cancelled by client')) {
+                return $cancelRun($state);
+            }
+
+            Log::error('Workflow LLM provider failure.', [
+                'workflow_run_id' => $run->id,
+                'correlation_id' => $correlationId,
+                'stage' => $state->value,
+                'provider' => $e->provider,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            $state = $transitionRun($state, WorkflowState::Failed);
+            $emit('workflow.failed', [
+                'state' => $state->value,
+                'error' => "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+            ]);
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+                provider: $e->provider,
+                error: $e->getMessage(),
+            );
+        } catch (Throwable $e) {
+            Log::error('Workflow execution failed.', [
+                'workflow_run_id' => $run->id,
+                'correlation_id' => $correlationId,
+                'stage' => $state->value,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            if ($this->stateMachine->canTransition($state, WorkflowState::Failed)) {
+                $state = $transitionRun($state, WorkflowState::Failed);
+            }
+            $emit('workflow.failed', [
+                'state' => $state->value,
+                'error' => "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+            ]);
+            $this->recordStepError($run->id, 'Workflow execution failed.');
+
+            return new WorkflowResult(
+                finalState: $state,
+                stateHistory: $history,
+                responseText: "We couldn't generate the response. Please try again or contact an administrator if the problem continues.",
+                error: $e->getMessage(),
+            );
+        }
+    }
+
     private function advance(int $runId, WorkflowState $from, WorkflowState $to, array &$history): WorkflowState
     {
         if ($this->stepCount >= $this->maxSteps() && $to !== WorkflowState::Failed) {
@@ -350,6 +600,24 @@ class WorkflowOrchestrator
         $history[] = $next;
 
         return $next;
+    }
+
+    private function recordStepError(int $runId, string $message): void
+    {
+        try {
+            $step = WorkflowStep::query()
+                ->where('workflow_run_id', $runId)
+                ->where('step_type', WorkflowStep::TYPE_STATE)
+                ->latest('id')
+                ->first();
+
+            if ($step !== null) {
+                $step->error_message = $message;
+                $step->save();
+            }
+        } catch (Throwable) {
+            // best-effort diagnostics only
+        }
     }
 
     private function maxSteps(): int
