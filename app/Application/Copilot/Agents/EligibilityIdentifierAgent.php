@@ -106,6 +106,10 @@ TXT;
             $sufficient = false;
         }
 
+        if (! $sufficient && $missing === []) {
+            $missing[] = 'Please provide the specific citizen details or document references required to assess this request.';
+        }
+
         return [
             'sufficient' => $sufficient,
             'missing' => $missing,
