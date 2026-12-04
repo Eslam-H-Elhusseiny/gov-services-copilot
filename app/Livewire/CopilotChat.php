@@ -277,10 +277,11 @@ class CopilotChat extends Component
 
     public function finishStreaming(): void
     {
+        $case = $this->activeCase;
+
         $this->streamingRunId = null;
         unset($this->activeCase);
 
-        $case = $this->activeCase;
         if ($case !== null) {
             $this->runRetrieval($case);
         }

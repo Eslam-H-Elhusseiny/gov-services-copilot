@@ -413,6 +413,10 @@ class WorkflowOrchestrator
             $state = $transitionRun($state, WorkflowState::EligibilityCheck);
             $emit('agent.started', ['agent' => 'EligibilityIdentifierAgent', 'state' => $state->value]);
             $eligibility = $this->eligibilityAgent->analyze($question);
+            $this->store->appendStep($run->id, 'agent', 'eligibility_identifier', ['question' => $question], [
+                'sufficient' => $eligibility['sufficient'],
+                'missing' => $eligibility['missing'],
+            ]);
             $emit('agent.completed', ['agent' => 'EligibilityIdentifierAgent', 'sufficient' => $eligibility['sufficient']]);
 
             if (! $eligibility['sufficient']) {
