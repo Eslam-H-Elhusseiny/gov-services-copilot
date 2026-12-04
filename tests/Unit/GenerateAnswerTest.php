@@ -289,6 +289,13 @@ final class GenAnswerLlmProvider implements LlmProvider
         return true;
     }
 
+    public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+    {
+
+        return $this->generate($request);
+
+    }
+
     public function supportsRequest(LlmRequest $request): bool
     {
         return true;

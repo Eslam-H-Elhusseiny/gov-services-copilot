@@ -93,7 +93,7 @@ class WorkflowOrchestratorTest extends TestCase
                 );
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -159,7 +159,7 @@ class WorkflowOrchestratorTest extends TestCase
                 );
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -996,7 +996,7 @@ class WorkflowOrchestratorTest extends TestCase
                 );
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }

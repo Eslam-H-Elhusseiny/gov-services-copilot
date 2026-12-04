@@ -5,6 +5,7 @@ namespace App\Application\Copilot\Llm;
 use App\Application\Copilot\Budget\BudgetService;
 use App\Application\Copilot\Observability\TraceStore;
 use App\Domain\Copilot\Budget\BudgetExceededException;
+use App\Domain\Copilot\Llm\LlmCapability;
 use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
@@ -45,6 +46,50 @@ final class LlmProviderManager
         private ?BudgetService $budgetService = null,
         private ?TraceStore $traceStore = null,
     ) {}
+
+    public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+    {
+        $attempts = $this->attempts !== []
+            ? $this->attempts
+            : [['provider' => $this->default, 'model' => $this->models[$this->default] ?? null]];
+
+        if ($request->model !== '' && $this->isConfiguredGroqModel($request->model)) {
+            $attempts = $this->reorderGroqAttempts($attempts, $request->model);
+        }
+
+        $lastRetryable = null;
+        $lastProvider = null;
+
+        foreach ($attempts as $attempt) {
+            $provider = $this->resolve($attempt['provider'] ?? $this->default);
+            $lastProvider = $provider->name();
+            $model = $attempt['model'] ?? $this->models[$provider->name()] ?? null;
+            $attemptRequest = $this->withModel($request, $model);
+
+            if (! $provider->supports(LlmCapability::Streaming, $attemptRequest->model)) {
+                continue;
+            }
+
+            try {
+                return $provider->stream($attemptRequest, $onChunk, $shouldCancel);
+            } catch (LlmProviderException $exception) {
+                if (! $exception->retryable) {
+                    throw $exception;
+                }
+
+                $lastRetryable = $exception;
+            }
+        }
+
+        $fallbackProvider = $this->resolve($this->fallback);
+        if ($fallbackProvider->supports(LlmCapability::Streaming)) {
+            $fallbackRequest = $this->withModel($request, $this->models[$this->fallback] ?? null);
+
+            return $fallbackProvider->stream($fallbackRequest, $onChunk, $shouldCancel);
+        }
+
+        throw $lastRetryable ?? new LlmProviderException($lastProvider ?? $this->default, 'No streaming LLM provider available.', null, false);
+    }
 
     public function generate(LlmRequest $request): LlmResponse
     {

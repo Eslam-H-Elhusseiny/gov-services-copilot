@@ -61,7 +61,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse($this->successText, [], 'stop', new TokenUsage(10, 5, 15), $this->name, 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -402,7 +402,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 throw new \RuntimeException('unexpected provider error');
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -454,7 +454,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', null, 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -510,7 +510,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(null, null), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -566,7 +566,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(null, 100), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -619,7 +619,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(100, null), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -672,7 +672,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(0, 0), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -726,7 +726,7 @@ class LlmProviderManagerBudgetTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(100, 50), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
