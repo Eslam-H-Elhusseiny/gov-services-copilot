@@ -52,7 +52,7 @@ class LlmProviderManagerTest extends TestCase
                 return new LlmResponse($this->successText, [], 'stop', new TokenUsage(1, 1, 2), $this->name, 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }

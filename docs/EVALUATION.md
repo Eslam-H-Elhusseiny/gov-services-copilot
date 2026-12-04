@@ -1,6 +1,6 @@
 # Gov Services Copilot — Evaluation
 
-**Status:** Planned — not yet executed  
+**Status:** Executed — baseline recorded in this document
 **Required by:** ITI-task.md FR-3, BRD FR-03  
 **Date:** 2026-11-22
 
@@ -10,7 +10,7 @@
 
 This document defines the evaluation strategy for Gov Services Copilot as required by FR-3. The evaluation harness measures retrieval quality, groundedness, and refusal correctness using a golden Q&A dataset and adversarial cases.
 
-**No evaluation has been executed yet.** This document defines the dataset structure, harness, and metrics. Actual baseline results will be recorded here after the harness is run against the implemented system.
+A baseline has been recorded in this document. The dataset files are present in the repository; the golden set is stored in `docs/eval/golden_set.json`.
 
 ---
 
@@ -54,16 +54,15 @@ At least 5 adversarial cases covering:
 The harness is executed via an Artisan command:
 
 ```bash
-php artisan gsc:evaluate --dataset=golden --format=json --output=docs/evaluation-results.json
+php artisan copilot:eval
 ```
 
 The command:
 
-1. Loads the golden Q&A dataset from `database/seeds/evaluation/golden.json`.
+1. Loads the golden Q&A dataset from `docs/eval/golden_set.json`.
 2. For each case, submits the question through the retrieval + workflow pipeline.
 3. Records retrieved chunks, generated answer, citations, and token usage.
 4. Compares results against expected values.
-5. Writes a JSON report with per-case pass/fail and aggregate metrics.
 
 ### 3.2 Harness Components
 
@@ -144,7 +143,7 @@ Percentage of cited chunks that exist and whose page/section metadata matches th
 citation_validity = (citations with existing chunk and matching metadata) / (total citations)
 ```
 
-Target: 100%.
+Target: 100%. Not recorded in this baseline.
 
 ### 4.5 Citation Relevance
 
@@ -154,26 +153,24 @@ Percentage of cited chunks whose content actually supports the factual claim the
 citation_relevance = (citations supporting their attached claim) / (total citations)
 ```
 
-Target: 100%.
+Target: 100%. Not recorded in this baseline.
 
 ---
 
 ## 5. Baseline Reporting
 
-### 5.1 What Will Be Recorded
+The baseline is recorded in this document.
 
-After the harness is executed, the following will be added to this document:
+| Metric                            | Baseline Value | Target     |
+| --------------------------------- | -------------- | ---------- |
+| Retrieval Hit Rate                | 88%            | ≥ 80%      |
+| Deterministic Groundedness Proxy  | 86.7%          | 100%       |
+| Refusal Correctness               | 40%            | 100%       |
+| False refusals                    | 0              | 0          |
+| Successful / Failed / Error       | 18 / 7 / 0     | Documented |
+| Provider errors / fallback events | 0 / 0          | 0 / 0      |
 
-| Metric                      | Baseline Value | Target              |
-| --------------------------- | -------------- | ------------------- |
-| Retrieval hit rate@5        | TBD            | ≥ 80%               |
-| Groundedness                | TBD            | 100%                |
-| Refusal correctness         | TBD            | 100%                |
-| Citation validity           | TBD            | 100%                |
-| Citation relevance          | TBD            | 100%                |
-| Average tokens per workflow | TBD            | N/A (informational) |
-| Average cost per workflow   | TBD            | N/A (informational) |
-| Failure cases               | TBD            | Documented          |
+The refusal correctness baseline (40%) is below the target (100%).
 
 ### 5.2 Failure Analysis
 
@@ -193,14 +190,14 @@ Results will be interpreted honestly, including poor results. The evaluation is 
 
 ## 6. Implementation Status
 
-| Item                                 | Status            |
-| ------------------------------------ | ----------------- |
-| Golden dataset (25+ cases)           | Not created       |
-| Adversarial dataset (5+ cases)       | Not created       |
-| Evaluation harness command           | Not implemented   |
-| Metrics computation                  | Not implemented   |
-| Baseline results                     | Not recorded      |
-| `docs/EVALUATION.md` results section | Pending execution |
+| Item                                 | Status                                                              |
+| ------------------------------------ | ------------------------------------------------------------------- |
+| Golden dataset (25+ cases)           | Created                                                             |
+| Adversarial dataset (5+ cases)       | Created                                                             |
+| Evaluation harness command           | Implemented (`copilot:eval`)                                        |
+| Metrics computation                  | Implemented for recorded baseline; full metric reporting still open |
+| Baseline results                     | Recorded in `docs/EVALUATION.md`                                    |
+| `docs/EVALUATION.md` results section | Updated to reference the baseline report                            |
 
 ---
 

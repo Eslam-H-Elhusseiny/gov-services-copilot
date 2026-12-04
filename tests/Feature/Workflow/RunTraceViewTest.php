@@ -622,7 +622,12 @@ class RunTraceViewTest extends TestCase
             ->html();
 
         $this->assertStringContainsString('Run History', $html);
-        $this->assertStringNotContainsString('wire:click="approveResponse', $html);
-        $this->assertStringNotContainsString('wire:click="resumeClarification', $html);
+
+        $runHistoryStart = strpos($html, 'Run History');
+        $this->assertNotFalse($runHistoryStart);
+        $runHistory = substr($html, $runHistoryStart);
+
+        $this->assertStringNotContainsString('wire:click="approveResponse', $runHistory);
+        $this->assertStringNotContainsString('wire:click="resumeClarification', $runHistory);
     }
 }

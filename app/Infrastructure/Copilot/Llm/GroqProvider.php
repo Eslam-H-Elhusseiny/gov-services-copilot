@@ -7,6 +7,7 @@ use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
+use App\Domain\Copilot\Llm\LlmStreamChunk;
 use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\Llm\ToolCall;
 use Illuminate\Http\Client\ConnectionException;
@@ -37,7 +38,7 @@ final class GroqProvider implements LlmProvider
             LlmCapability::Text => true,
             LlmCapability::ToolCalling => true,
             LlmCapability::StructuredOutput => in_array($model, self::STRUCTURED_OUTPUT_MODELS, true),
-            LlmCapability::Streaming => false,
+            LlmCapability::Streaming => true,
         };
     }
 
@@ -214,6 +215,127 @@ final class GroqProvider implements LlmProvider
             $status,
             $retryable,
             $this->sanitize($body),
+        );
+    }
+
+    public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+    {
+        if (! $this->supportsRequest($request)) {
+            throw new LlmProviderException($this->name(), 'Unsupported request for Groq.', null, false);
+        }
+
+        $body = [
+            'model' => $request->model,
+            'messages' => $this->mapMessages($request),
+            'stream' => true,
+        ];
+
+        if ($request->temperature !== null) {
+            $body['temperature'] = $request->temperature;
+        }
+        if ($request->maxTokens !== null) {
+            $body['max_tokens'] = $request->maxTokens;
+        }
+
+        $url = rtrim((string) $this->config['base_uri'], '/').'/chat/completions';
+        $start = microtime(true);
+
+        Log::info('llm stream started', ['provider' => 'groq', 'model' => (string) $request->model]);
+
+        try {
+            $response = Http::withToken((string) $this->config['key'])
+                ->timeout((int) ($this->config['timeout'] ?? 30))
+                ->withOptions(['stream' => true])
+                ->post($url, $body);
+        } catch (ConnectionException $e) {
+            throw new LlmProviderException($this->name(), 'Groq connection failed.', null, true, $this->sanitize($e->getMessage()));
+        }
+
+        if ($response->failed()) {
+            throw $this->toException($response->status(), $response->body());
+        }
+
+        Log::info('llm stream response', ['provider' => 'groq', 'model' => (string) $request->model, 'status' => $response->status()]);
+
+        $stream = $response->toPsrResponse()->getBody();
+        $buffer = '';
+        $fullText = '';
+        $finishReason = null;
+        $chunkCount = 0;
+
+        try {
+            if ($shouldCancel !== null && $shouldCancel()) {
+                $stream->close();
+                throw new LlmProviderException($this->name(), 'Cancelled by client.', null, false);
+            }
+
+            while (! $stream->eof()) {
+                if ($shouldCancel !== null && $shouldCancel()) {
+                    $stream->close();
+                    throw new LlmProviderException($this->name(), 'Cancelled by client.', null, false);
+                }
+
+                $buffer .= $stream->read(1024);
+
+                while (($pos = strpos($buffer, "\n")) !== false) {
+                    $line = trim(substr($buffer, 0, $pos));
+                    $buffer = substr($buffer, $pos + 1);
+
+                    if ($line === '' || ! str_starts_with($line, 'data:')) {
+                        continue;
+                    }
+
+                    $data = trim(substr($line, 5));
+                    if ($data === '[DONE]') {
+                        $onChunk(new LlmStreamChunk('', true, $finishReason));
+
+                        break 2;
+                    }
+
+                    $json = json_decode($data, true);
+                    if (! is_array($json)) {
+                        continue;
+                    }
+
+                    $delta = $json['choices'][0]['delta']['content'] ?? '';
+                    if ($delta !== '') {
+                        $fullText .= $delta;
+                        $chunkCount++;
+                        $onChunk(new LlmStreamChunk($delta));
+                    }
+
+                    if (isset($json['choices'][0]['finish_reason'])) {
+                        $finishReason = $json['choices'][0]['finish_reason'];
+                    }
+                }
+            }
+        } catch (Throwable $e) {
+            Log::error('llm stream failed', [
+                'provider' => 'groq',
+                'model' => (string) $request->model,
+                'chunks' => $chunkCount,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            throw $e;
+        }
+
+        Log::info('llm stream completed', [
+            'provider' => 'groq',
+            'model' => (string) $request->model,
+            'chunks' => $chunkCount,
+            'has_text' => $fullText !== '',
+        ]);
+
+        return new LlmResponse(
+            text: $fullText,
+            toolCalls: [],
+            finishReason: $finishReason ?? 'stop',
+            usage: null,
+            provider: $this->name(),
+            model: (string) $request->model,
+            durationMs: (int) round((microtime(true) - $start) * 1000),
         );
     }
 

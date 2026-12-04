@@ -77,6 +77,8 @@ Lifecycle: `pending → processing → indexed` or `pending → processing → f
 `id PK` (Qdrant point ID), `document_version_id FK→document_versions`, `chunk_index`, `content`, `page_number NULL`, `section NULL`, `clause NULL`, `created_at`  
 **Unique:** `(document_version_id, chunk_index)`
 
+**Known limitation:** section metadata can lag behind chunk text; a displayed section title may not appear in the chunk text. For the synthetic Birth Registration document, a block with section `2. Eligibility` can have text that does not contain that heading.
+
 ### 3.9 `workflow_runs`
 
 `id PK`, `case_id FK→cases`, `run_uuid UNIQUE`, `correlation_id`, `run_type ENUM('officer','evaluation') DEFAULT 'officer' NOT NULL`, `current_state ENUM(RECEIVED, ELIGIBILITY_CHECK, PROCEDURE_RESOLUTION, RESPONSE_DRAFTING, NEEDS_INFORMATION, PENDING_APPROVAL, APPROVED, REJECTED, COMPLETED, FAILED, CANCELLED) DEFAULT 'RECEIVED'`, `draft_response NULL`, `final_response NULL`, `estimated_tokens DEFAULT 0`, `reserved_tokens DEFAULT 0`, `cancellation_requested_at TIMESTAMP NULL`, `started_at NULL`, `completed_at NULL`, timestamps  

@@ -71,6 +71,13 @@ class LlmCallRecordingTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -123,6 +130,13 @@ class LlmCallRecordingTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -170,6 +184,13 @@ class LlmCallRecordingTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -205,6 +226,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool
@@ -244,6 +272,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool
@@ -288,6 +323,13 @@ class LlmCallRecordingTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -309,6 +351,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool
@@ -349,6 +398,13 @@ class LlmCallRecordingTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -381,6 +437,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool
@@ -420,6 +483,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool
@@ -464,6 +534,13 @@ class LlmCallRecordingTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool

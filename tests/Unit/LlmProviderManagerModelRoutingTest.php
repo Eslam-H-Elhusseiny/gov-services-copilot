@@ -59,7 +59,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(10, 5, 15), $this->name, $request->model, 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -98,7 +98,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 throw new LlmProviderException($this->name, 'overloaded', 503, true);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -298,7 +298,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 throw new LlmProviderException('groq', 'overloaded', 503, true);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -385,7 +385,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 throw new LlmProviderException('groq', 'overloaded', 503, true);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -445,7 +445,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 throw new LlmProviderException('groq', 'error', 503, true);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -475,7 +475,7 @@ class LlmProviderManagerModelRoutingTest extends TestCase
                 return new LlmResponse('ok', [], 'stop', new TokenUsage(10, 5, 15), 'gemini', 'gemini-model', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }

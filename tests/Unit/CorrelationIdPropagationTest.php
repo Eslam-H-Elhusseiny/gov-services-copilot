@@ -38,6 +38,13 @@ class CorrelationIdPropagationTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -100,6 +107,13 @@ class CorrelationIdPropagationTest extends TestCase
                 return true;
             }
 
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
+            }
+
             public function supportsRequest(LlmRequest $request): bool
             {
                 return true;
@@ -123,6 +137,13 @@ class CorrelationIdPropagationTest extends TestCase
             public function supports(LlmCapability $capability, ?string $model = null): bool
             {
                 return true;
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+
+                return $this->generate($request);
+
             }
 
             public function supportsRequest(LlmRequest $request): bool

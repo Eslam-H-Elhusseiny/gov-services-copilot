@@ -7,6 +7,7 @@ use App\Domain\Copilot\Llm\LlmProvider;
 use App\Domain\Copilot\Llm\LlmProviderException;
 use App\Domain\Copilot\Llm\LlmRequest;
 use App\Domain\Copilot\Llm\LlmResponse;
+use App\Domain\Copilot\Llm\LlmStreamChunk;
 use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\Llm\ToolCall;
 use Illuminate\Http\Client\ConnectionException;
@@ -28,7 +29,7 @@ final class GeminiProvider implements LlmProvider
             LlmCapability::Text => true,
             LlmCapability::ToolCalling => true,
             LlmCapability::StructuredOutput => true,
-            LlmCapability::Streaming => false,
+            LlmCapability::Streaming => true,
         };
     }
 
@@ -212,6 +213,127 @@ final class GeminiProvider implements LlmProvider
             $status,
             $retryable,
             $this->sanitize($body),
+        );
+    }
+
+    public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+    {
+        if (! $this->supportsRequest($request)) {
+            throw new LlmProviderException($this->name(), 'Unsupported request for Gemini.', null, false);
+        }
+
+        $body = ['contents' => $this->mapContents($request)];
+
+        $systemInstruction = $this->mapSystemInstruction($request);
+        if ($systemInstruction !== null) {
+            $body['systemInstruction'] = $systemInstruction;
+        }
+
+        $generationConfig = [];
+        if ($request->temperature !== null) {
+            $generationConfig['temperature'] = $request->temperature;
+        }
+        if ($request->maxTokens !== null) {
+            $generationConfig['maxOutputTokens'] = $request->maxTokens;
+        }
+        if ($generationConfig !== []) {
+            $body['generationConfig'] = $generationConfig;
+        }
+
+        $url = rtrim((string) $this->config['base_uri'], '/').'/models/'.$request->model.':streamGenerateContent?alt=sse&key='.(string) $this->config['key'];
+        $start = microtime(true);
+
+        Log::info('llm stream started', ['provider' => 'gemini', 'model' => (string) $request->model]);
+
+        try {
+            $response = Http::timeout((int) ($this->config['timeout'] ?? 30))
+                ->withOptions(['stream' => true])
+                ->post($url, $body);
+        } catch (ConnectionException $e) {
+            throw new LlmProviderException($this->name(), 'Gemini connection failed.', null, true, $this->sanitize($e->getMessage()));
+        }
+
+        if ($response->failed()) {
+            throw $this->toException($response->status(), $response->body());
+        }
+
+        Log::info('llm stream response', ['provider' => 'gemini', 'model' => (string) $request->model, 'status' => $response->status()]);
+
+        $stream = $response->toPsrResponse()->getBody();
+        $buffer = '';
+        $fullText = '';
+        $finishReason = null;
+        $chunkCount = 0;
+
+        try {
+            if ($shouldCancel !== null && $shouldCancel()) {
+                $stream->close();
+                throw new LlmProviderException($this->name(), 'Cancelled by client.', null, false);
+            }
+
+            while (! $stream->eof()) {
+                if ($shouldCancel !== null && $shouldCancel()) {
+                    $stream->close();
+                    throw new LlmProviderException($this->name(), 'Cancelled by client.', null, false);
+                }
+
+                $buffer .= $stream->read(1024);
+
+                while (($pos = strpos($buffer, "\n")) !== false) {
+                    $line = trim(substr($buffer, 0, $pos));
+                    $buffer = substr($buffer, $pos + 1);
+
+                    if ($line === '' || ! str_starts_with($line, 'data:')) {
+                        continue;
+                    }
+
+                    $data = trim(substr($line, 5));
+                    $json = json_decode($data, true);
+                    if (! is_array($json)) {
+                        continue;
+                    }
+
+                    $delta = $json['candidates'][0]['content']['parts'][0]['text'] ?? '';
+                    if ($delta !== '') {
+                        $fullText .= $delta;
+                        $chunkCount++;
+                        $onChunk(new LlmStreamChunk($delta));
+                    }
+
+                    if (isset($json['candidates'][0]['finishReason'])) {
+                        $finishReason = $json['candidates'][0]['finishReason'];
+                    }
+                }
+            }
+
+            $onChunk(new LlmStreamChunk('', true, $finishReason ?? 'STOP'));
+        } catch (Throwable $e) {
+            Log::error('llm stream failed', [
+                'provider' => 'gemini',
+                'model' => (string) $request->model,
+                'chunks' => $chunkCount,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            throw $e;
+        }
+
+        Log::info('llm stream completed', [
+            'provider' => 'gemini',
+            'model' => (string) $request->model,
+            'chunks' => $chunkCount,
+            'has_text' => $fullText !== '',
+        ]);
+
+        return new LlmResponse(
+            text: $fullText,
+            toolCalls: [],
+            finishReason: $finishReason ?? 'STOP',
+            usage: null,
+            provider: $this->name(),
+            model: (string) $request->model,
+            durationMs: (int) round((microtime(true) - $start) * 1000),
         );
     }
 

@@ -3,15 +3,24 @@
 namespace Tests\Feature;
 
 use App\Application\Copilot\Contracts\CaseRepository;
+use App\Application\Copilot\Llm\LlmProviderManager;
 use App\Application\Copilot\Workflow\RunWorkflow;
 use App\Application\Copilot\Workflow\WorkflowResult;
+use App\Domain\Copilot\Budget\BudgetExceededException;
+use App\Domain\Copilot\Llm\LlmCapability;
+use App\Domain\Copilot\Llm\LlmProvider;
+use App\Domain\Copilot\Llm\LlmRequest;
+use App\Domain\Copilot\Llm\LlmResponse;
+use App\Domain\Copilot\Llm\TokenUsage;
 use App\Domain\Copilot\WorkflowState;
+use App\Jobs\RunWorkflowJob;
 use App\Models\Approval;
 use App\Models\ServiceCase;
 use App\Models\User;
 use App\Models\UserBudget;
 use App\Models\WorkflowRun;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Livewire\Livewire;
 use Tests\TestCase;
 
@@ -48,6 +57,46 @@ class CopilotChatTest extends TestCase
         return ['case_id' => $caseId, 'run_id' => $run->id];
     }
 
+    private function fakeManager(int $userId, int $consume): void
+    {
+        $provider = new class($userId, $consume) implements LlmProvider
+        {
+            public function __construct(private int $userId, private int $consume) {}
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                $budget = UserBudget::where('user_id', $this->userId)->first();
+                if ($budget !== null) {
+                    $budget->increment('consumed_tokens', $this->consume);
+                }
+
+                return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(1, 1), 'fake', $request->model, 1);
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+                return $this->generate($request);
+            }
+        };
+
+        $this->app->instance(LlmProviderManager::class, new LlmProviderManager([$provider], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]));
+    }
+
     public function test_unauthenticated_user_is_redirected_to_login(): void
     {
         $response = $this->get('/');
@@ -77,19 +126,7 @@ class CopilotChatTest extends TestCase
     {
         $user = $this->officer();
 
-        $fake = new class
-        {
-            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
-            {
-                return new WorkflowResult(
-                    finalState: WorkflowState::PendingApproval,
-                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
-                    responseText: 'draft',
-                    runId: 1,
-                );
-            }
-        };
-        $this->app->instance(RunWorkflow::class, $fake);
+        Bus::fake();
 
         Livewire::actingAs($user)
             ->test('copilot-chat')
@@ -97,6 +134,8 @@ class CopilotChatTest extends TestCase
             ->call('submitSituation')
             ->assertSet('situationInput', '')
             ->assertDispatched('toast');
+
+        Bus::assertDispatched(RunWorkflowJob::class);
 
         $this->assertDatabaseHas('cases', [
             'user_id' => $user->id,
@@ -115,25 +154,40 @@ class CopilotChatTest extends TestCase
     {
         $user = $this->officer();
 
-        $fake = new class
+        $provider = new class implements LlmProvider
         {
-            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
+            public function name(): string
             {
-                return new WorkflowResult(
-                    finalState: WorkflowState::Cancelled,
-                    stateHistory: [WorkflowState::Received, WorkflowState::Cancelled],
-                    responseText: 'Monthly token budget has been exhausted. Please try again next month.',
-                    runId: 1,
-                );
+                return 'fake';
+            }
+
+            public function supports(LlmCapability $capability, ?string $model = null): bool
+            {
+                return true;
+            }
+
+            public function supportsRequest(LlmRequest $request): bool
+            {
+                return true;
+            }
+
+            public function generate(LlmRequest $request): LlmResponse
+            {
+                throw new BudgetExceededException('Monthly token budget has been exhausted. Please try again next month.');
+            }
+
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
+            {
+                return $this->generate($request);
             }
         };
-        $this->app->instance(RunWorkflow::class, $fake);
+        $this->app->instance(LlmProviderManager::class, new LlmProviderManager([$provider], 'fake', 'fake', ['fake' => 'fake-model'], [['provider' => 'fake', 'model' => 'fake-model']]));
 
         Livewire::actingAs($user)
             ->test('copilot-chat')
             ->set('situationInput', 'Citizen lost the national ID and needs a replacement.')
             ->call('submitSituation')
-            ->assertDispatched('toast', type: 'info', message: 'Monthly token budget has been exhausted. Please try again next month.');
+            ->assertDispatched('toast', type: 'info', message: 'Workflow started. Streaming progress...');
     }
 
     public function test_duplicate_approval_is_prevented(): void
@@ -528,34 +582,14 @@ class CopilotChatTest extends TestCase
             'reserved_tokens' => 0,
         ]);
 
-        $this->app->instance(RunWorkflow::class, new class($user->id)
-        {
-            private int $userId;
-
-            public function __construct(int $userId)
-            {
-                $this->userId = $userId;
-            }
-
-            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
-            {
-                $budget = UserBudget::where('user_id', $this->userId)->first();
-                if ($budget !== null) {
-                    $budget->increment('consumed_tokens', 5000);
-                }
-
-                return new WorkflowResult(
-                    finalState: WorkflowState::PendingApproval,
-                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
-                    responseText: 'draft',
-                    runId: $runId,
-                );
-            }
-        });
+        $this->fakeManager($user->id, 5000);
 
         $component = Livewire::actingAs($user)->test('copilot-chat');
         $component->set('situationInput', 'Citizen needs a national ID replacement.')
             ->call('submitSituation');
+
+        $component->assertSet('streamingRunId', $component->lastWorkflowRunId);
+        $component->assertDispatched('workflow-stream-start');
 
         $summary = $component->budgetSummary;
         $this->assertSame(5000, $summary['consumed_tokens']);
@@ -702,30 +736,7 @@ class CopilotChatTest extends TestCase
             'reserved_tokens' => 0,
         ]);
 
-        $this->app->instance(RunWorkflow::class, new class($user->id)
-        {
-            private int $userId;
-
-            public function __construct(int $userId)
-            {
-                $this->userId = $userId;
-            }
-
-            public function handle(int $runId, int $userId, string $question, ?string $model = null, int $limit = 5): WorkflowResult
-            {
-                $budget = UserBudget::where('user_id', $this->userId)->first();
-                if ($budget !== null) {
-                    $budget->increment('consumed_tokens', 5000);
-                }
-
-                return new WorkflowResult(
-                    finalState: WorkflowState::PendingApproval,
-                    stateHistory: [WorkflowState::Received, WorkflowState::PendingApproval],
-                    responseText: 'draft',
-                    runId: $runId,
-                );
-            }
-        });
+        $this->fakeManager($user->id, 5000);
 
         $component = Livewire::actingAs($user)->test('copilot-chat');
         $component->set('situationInput', 'Citizen needs a national ID replacement.')

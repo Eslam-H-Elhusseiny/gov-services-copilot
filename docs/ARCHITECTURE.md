@@ -147,7 +147,31 @@ sequenceDiagram
     end
 ```
 
-## 6. Data Flow and Trust Boundaries
+## 6. Real-time SSE Streaming Sequence
+
+```mermaid
+sequenceDiagram
+    actor Officer
+    participant UI as Livewire UI
+    participant API as Laravel API
+    participant SSE as WorkflowStreamController
+    participant DB as MySQL (workflow_run_events)
+
+    Officer->>UI: Start workflow
+    UI->>API: GET /api/workflows/{run}/stream (Last-Event-ID)
+    API->>SSE: Authorize owner
+    SSE->>DB: Poll events with sequence > Last-Event-ID
+    DB-->>SSE: workflow_run_event rows
+    SSE-->>UI: id/event/data frames
+    UI->>UI: Apply llm.token deltas to streamedText
+    loop until terminal state
+        API->>SSE: Poll again
+    end
+    UI->>API: finishStreaming on terminal event
+    API-->>UI: Updated HTML with final response
+```
+
+## 7. Data Flow and Trust Boundaries
 
 ```mermaid
 flowchart LR
@@ -188,7 +212,7 @@ Trust rules
 - The provider receives only the context needed for the task; exact data leaving the application must be documented after implementation.
 - No real personal data is used in the corpus or demos.
 
-## 7. ER Diagram — Initial Logical Model
+## 8. ER Diagram — Initial Logical Model
 
 ```mermaid
 erDiagram
@@ -240,7 +264,7 @@ erDiagram
 
 This is a logical starting point, not a finalized migration schema. The approved physical database schema is defined in `docs/DATABASE-DESIGN.md` and contains exactly 13 tables (`users`, `user_budgets`, `model_pricing`, `cases`, `case_messages`, `documents`, `document_versions`, `document_chunks`, `workflow_runs`, `workflow_steps`, `llm_calls`, `approvals`, `audit_logs`). Do not introduce physical tables not present in that schema.
 
-## 8. Layer Dependency Rule
+## 9. Layer Dependency Rule
 
 ```mermaid
 flowchart TB
@@ -256,7 +280,7 @@ flowchart TB
 
 Domain and Application must not import Laravel, Eloquent, provider SDK, or Qdrant SDK classes.
 
-## 9. ADR Index
+## 10. ADR Index
 
 - [ADR-001 — Chunking and Hybrid Retrieval](adr/ADR-001-chunking-and-retrieval.md)
 - [ADR-002 — State Machine Orchestration](adr/ADR-002-state-machine-orchestration.md)

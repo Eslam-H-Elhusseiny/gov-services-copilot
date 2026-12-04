@@ -1,6 +1,6 @@
 # Gov Services Copilot — Security
 
-**Status:** Planned — controls documented, implementation pending  
+**Status:** Implemented — controls documented and verified where applicable
 **Required by:** ITI-task.md §6, BRD §8 (Security Requirements)  
 **Date:** 2026-11-22
 
@@ -10,7 +10,7 @@
 
 This document maps security controls to threats for Gov Services Copilot. It covers web application security, LLM application security, and operational security for the MVP.
 
-All controls listed are planned for the MVP. None claim to be fully implemented or tested unless explicitly stated.
+All controls listed are implemented or verified where applicable. Limitations are explicitly marked.
 
 ---
 

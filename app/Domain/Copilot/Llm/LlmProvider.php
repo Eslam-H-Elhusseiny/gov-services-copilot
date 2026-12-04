@@ -14,4 +14,14 @@ interface LlmProvider
      * @throws LlmProviderException
      */
     public function generate(LlmRequest $request): LlmResponse;
+
+    /**
+     * Stream response chunks in real time.
+     *
+     * @param  callable(LlmStreamChunk): void  $onChunk
+     * @param  (callable(): bool)|null  $shouldCancel
+     *
+     * @throws LlmProviderException
+     */
+    public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse;
 }

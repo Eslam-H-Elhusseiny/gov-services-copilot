@@ -67,7 +67,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 );
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -144,7 +144,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -196,7 +196,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', 'm', 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -250,7 +250,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', $request->model, 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -322,7 +322,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 return new LlmResponse('{"sufficient": true, "missing": []}', [], 'stop', new TokenUsage(10, 5, 15), 'groq', $request->model, 1);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }
@@ -393,7 +393,7 @@ class EligibilityIdentifierAgentBudgetTest extends TestCase
                 throw new BudgetExceededException('groq', 'Monthly token budget exhausted.', 0);
             }
 
-            public function stream(LlmRequest $request, callable $onChunk): LlmResponse
+            public function stream(LlmRequest $request, callable $onChunk, ?callable $shouldCancel = null): LlmResponse
             {
                 return $this->generate($request);
             }

@@ -50,7 +50,7 @@
                             </div>
 
                             <!-- Messages Thread -->
-                            @foreach ($this->activeCase->messages as $msg)
+                            @foreach ($this->activeCase->messages->where('sender_type', 'officer') as $msg)
                                 @if ($msg->sender_type === 'officer')
                                     <!-- Officer Message Bubble -->
                                     <div class="flex gap-2.5 sm:gap-4 items-start">
@@ -331,7 +331,8 @@
                     <div class="max-w-3xl mx-auto space-y-3">
                         <div wire:loading wire:target="searchKnowledge" class="text-xs" style="color: var(--text-secondary);">Searching the regulatory corpus...</div>
 
-                        @if ($retrievalSearched && $this->activeCase)
+                        @if ($this->activeCase)
+                            @if ($retrievalSearched)
                             @forelse ($retrievalResults as $chunk)
                                 <div class="p-3 rounded-2xl border" style="background-color: var(--bg-secondary); border-color: var(--border-primary);">
                                     <div class="flex items-center justify-between text-xs font-medium" style="color: var(--text-primary);">
@@ -353,23 +354,164 @@
                             @if (! $sufficientEvidence)
                                 <x-alert type="warning">The retrieved evidence is insufficient for this query.</x-alert>
                             @endif
+                            @endif
 
                             <!-- Persisted workflow result -->
                             @php
                                 $latestRun = $this->activeCase->workflowRuns->first();
                                 $safeRefusalStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['outcome'] ?? null) === 'safe_refusal');
                                 $fallbackStep = $latestRun?->steps->first(fn ($s) => is_array($s->output) && ($s->output['is_fallback'] ?? false) === true);
+                                $aiMessage = $this->activeCase->messages
+                                    ->where('sender_type', '!=', 'officer')
+                                    ->first(fn ($m) => $latestRun && ($m->content === $latestRun->draft_response || $m->content === $latestRun->final_response))
+                                    ?? $this->activeCase->messages->where('sender_type', '!=', 'officer')->last();
                             @endphp
-                            @if ($latestRun)
+                            @if ($streamingRunId)
+                                <div
+                                    x-data="{
+                                        runId: {{ (int) $streamingRunId }},
+                                        running: true,
+                                        cancelling: false,
+                                        reconnecting: false,
+                                        statusText: 'Starting workflow...',
+                                        streamedText: '',
+                                        es: null,
+                                        init() {
+                                            this.connect();
+                                        },
+                                        connect() {
+                                            if (this.es) { this.es.close(); }
+                                            this.es = new EventSource('/api/workflows/' + this.runId + '/stream');
+                                            this.es.onopen = () => { this.reconnecting = false; };
+                                            this.es.onerror = () => {
+                                                if (this.running) {
+                                                    this.reconnecting = true;
+                                                    this.statusText = 'Connection interrupted. Reconnecting...';
+                                                }
+                                            };
+                                            this.es.addEventListener('workflow.started', () => {
+                                                this.reconnecting = false;
+                                                this.statusText = 'Workflow started...';
+                                            });
+                                            this.es.addEventListener('agent.started', (e) => {
+                                                this.reconnecting = false;
+                                                const d = JSON.parse(e.data);
+                                                this.statusText = 'Running ' + (d.payload?.agent ?? 'agent') + '...';
+                                            });
+                                            this.es.addEventListener('agent.completed', (e) => {
+                                                const d = JSON.parse(e.data);
+                                                this.statusText = 'Completed ' + (d.payload?.agent ?? 'step');
+                                            });
+                                            this.es.addEventListener('llm.token', (e) => {
+                                                this.reconnecting = false;
+                                                const d = JSON.parse(e.data);
+                                                if (d.payload?.delta) {
+                                                    this.streamedText += d.payload.delta;
+                                                }
+                                            });
+                                            const finish = (label) => {
+                                                this.running = false;
+                                                this.reconnecting = false;
+                                                this.statusText = label;
+                                                if (this.es) { this.es.close(); this.es = null; }
+                                                queueMicrotask(() => {
+                                                    const wire = window.Livewire.getByName('copilot-chat')[0];
+
+                                                    if (!wire) {
+                                                        console.error('CopilotChat Livewire component not found');
+                                                        return;
+                                                    }
+
+                                                    Promise.resolve(wire.finishStreaming()).catch((error) => {
+                                                        console.error('finishStreaming failed', error);
+                                                    });
+                                                });
+                                            };
+                                            this.es.addEventListener('workflow.completed', () => finish('Workflow completed'));
+                                            this.es.addEventListener('workflow.needs_information', () => finish('Additional information required'));
+                                            this.es.addEventListener('workflow.failed', () => finish('Workflow failed'));
+                                            this.es.addEventListener('workflow.cancelled', () => finish('Workflow cancelled'));
+                                        },
+                                        async cancelRun() {
+                                            if (this.cancelling || !this.running) return;
+                                            this.cancelling = true;
+                                            this.statusText = 'Cancelling workflow...';
+                                            const token = document.querySelector('meta[name=csrf-token]')?.content ?? '';
+                                            await fetch('/api/workflows/' + this.runId + '/cancel', {
+                                                method: 'POST',
+                                                headers: { 'X-CSRF-TOKEN': token, 'Accept': 'application/json' }
+                                            });
+                                        }
+                                    }"
+                                    class="flex items-start gap-2"
+                                >
+                                    <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
+                                    <div class="flex-1 min-w-0 p-3 rounded-2xl rounded-tl-md border text-xs space-y-2" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <div class="flex items-center gap-2 font-semibold text-gray-900 dark:text-gray-100">
+                                                <span x-show="running" class="inline-block w-2 h-2 rounded-full bg-blue-500 animate-pulse"></span>
+                                                <span x-text="statusText"></span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                x-show="running"
+                                                @click="cancelRun()"
+                                                :disabled="cancelling"
+                                                class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                                            >
+                                                <span x-text="cancelling ? 'Cancelling...' : 'Stop / Cancel'"></span>
+                                            </button>
+                                        </div>
+                                        <div x-show="streamedText.length > 0" class="whitespace-pre-wrap" x-text="streamedText"></div>
+                                    </div>
+                                </div>
+                            @elseif ($latestRun)
                                 <div class="flex items-start gap-2">
                                     <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
                                     <div class="flex-1 min-w-0 p-3 rounded-2xl rounded-tl-md border text-xs space-y-2" style="background-color: var(--bg-secondary); border-color: var(--border-primary); color: var(--text-secondary);">
+                                        @if ($latestRun->current_state === 'COMPLETED')
+                                            <div class="prose prose-sm dark:prose-invert max-w-none text-gray-800 dark:text-gray-200 leading-relaxed font-normal text-xs sm:text-sm overflow-x-auto">
+                                                {!! Str::markdown($latestRun->final_response) !!}
+                                            </div>
+                                        @elseif ($aiMessage)
+                                            <div class="prose prose-sm dark:prose-invert max-w-none text-gray-800 dark:text-gray-200 leading-relaxed font-normal text-xs sm:text-sm overflow-x-auto">
+                                                {!! Str::markdown($aiMessage->content) !!}
+                                            </div>
+                                        @else
+                                            <div class="whitespace-pre-wrap">{{ $latestRun->draft_response }}</div>
+                                        @endif
+
+                                        @if ($aiMessage && ! empty($aiMessage->citations))
+                                            <div class="pt-3 sm:pt-4 border-t border-gray-100 dark:border-gray-800/80">
+                                                <div class="text-[11px] sm:text-xs font-semibold text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-1.5">
+                                                    <svg class="w-3.5 h-3.5 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0118 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
+                                                    </svg>
+                                                    Verified Source Citations:
+                                                </div>
+
+                                                <div class="flex flex-wrap gap-1.5 sm:gap-2">
+                                                    @foreach ($aiMessage->citations as $citation)
+                                                        <button
+                                                            type="button"
+                                                            wire:click="inspectCitation({{ json_encode($citation) }})"
+                                                            class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl text-[11px] sm:text-xs font-medium bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/50 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors max-w-full truncate"
+                                                        >
+                                                            <svg class="w-3 h-3 text-blue-500 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+                                                            </svg>
+                                                            <span class="truncate">{{ $citation['clause'] ?? $citation['document'] }}</span>
+                                                            <span class="text-[10px] opacity-75 font-mono">({{ round(($citation['score'] ?? 0.9) * 100) }}%)</span>
+                                                        </button>
+                                                    @endforeach
+                                                </div>
+                                            </div>
+                                        @endif
+
                                         @if ($latestRun->current_state === 'PENDING_APPROVAL')
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">Pending Officer Approval</div>
-                                            <div class="whitespace-pre-wrap">{{ $latestRun->draft_response }}</div>
                                         @elseif ($latestRun->current_state === 'COMPLETED')
                                             <div class="font-semibold text-emerald-700 dark:text-emerald-400">Official Response Submitted</div>
-                                            <div class="whitespace-pre-wrap">{{ $latestRun->final_response }}</div>
                                         @elseif ($latestRun->current_state === 'NEEDS_INFORMATION')
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">Additional Information Required</div>
                                             @php
@@ -426,12 +568,88 @@
                                         @else
                                             <div class="font-semibold text-gray-900 dark:text-gray-100">{{ $latestRun->current_state }}</div>
                                         @endif
+
+                                        <div class="mt-4 sm:mt-5 pt-3 sm:pt-4 border-t border-gray-100 dark:border-gray-800">
+                                            @if ($latestRun->current_state === 'PENDING_APPROVAL')
+                                                <div class="p-3.5 sm:p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                                                    <div>
+                                                        <div class="flex items-center gap-2">
+                                                            <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse flex-shrink-0"></span>
+                                                            <h4 class="text-xs font-semibold uppercase tracking-wider text-amber-900 dark:text-amber-200">Official Decision Gate Required</h4>
+                                                        </div>
+                                                        <p class="text-xs text-amber-800 dark:text-amber-300 mt-0.5">As the presiding officer, you must verify and authorize this response before it becomes consequential.</p>
+                                                    </div>
+
+                                                    <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 flex-shrink-0 w-full sm:w-auto">
+                                                        <x-button
+                                                            variant="success"
+                                                            size="sm"
+                                                            class="flex-1 sm:flex-none text-xs"
+                                                            wire:click="approveResponse({{ $latestRun->id }})"
+                                                            wire:loading.attr="disabled"
+                                                        >
+                                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                                                            </svg>
+                                                            Approve
+                                                        </x-button>
+
+                                                        <x-button
+                                                            variant="secondary"
+                                                            size="sm"
+                                                            class="flex-1 sm:flex-none text-xs"
+                                                            wire:click="openEditModal({{ $latestRun->id }})"
+                                                        >
+                                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+                                                            </svg>
+                                                            Edit & Approve
+                                                        </x-button>
+
+                                                        <x-button
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            class="flex-1 sm:flex-none text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                                                            wire:click="openRejectModal({{ $latestRun->id }})"
+                                                        >
+                                                            Reject
+                                                        </x-button>
+                                                    </div>
+                                                </div>
+                                            @elseif ($latestRun->current_state === 'COMPLETED' || $latestRun->current_state === 'APPROVED')
+                                                <div class="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-800/60 flex items-center justify-between">
+                                                    <div class="flex items-center gap-2.5">
+                                                        <div class="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
+                                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="3" stroke="currentColor">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                                                            </svg>
+                                                        </div>
+                                                        <div>
+                                                            <span class="text-xs font-semibold text-emerald-900 dark:text-emerald-200">Official Decision Approved & Dispatched</span>
+                                                            <p class="text-[10px] sm:text-[11px] text-emerald-700 dark:text-emerald-400">Authenticated by {{ Auth::user()?->name ?? 'Officer' }} • Immutable audit trail logged</p>
+                                                        </div>
+                                                    </div>
+                                                    <x-badge variant="success" size="sm">Approved</x-badge>
+                                                </div>
+                                            @elseif ($latestRun->current_state === 'REJECTED')
+                                                <div class="p-3.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-800/60 flex items-center justify-between">
+                                                    <div class="flex items-center gap-2.5">
+                                                        <div class="w-6 h-6 rounded-full bg-rose-600 text-white flex items-center justify-center flex-shrink-0">
+                                                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                                                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                                            </svg>
+                                                        </div>
+                                                        <div>
+                                                            <span class="text-xs font-semibold text-rose-900 dark:text-rose-200">Draft Rejected by Officer</span>
+                                                            <p class="text-[10px] sm:text-[11px] text-rose-700 dark:text-rose-400">Response halted and logged for policy re-evaluation</p>
+                                                        </div>
+                                                    </div>
+                                                    <x-badge variant="danger" size="sm">Rejected</x-badge>
+                                                </div>
+                                            @endif
+                                        </div>
                                     </div>
                                 </div>
-
-                                @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
-
-                                @include('livewire.copilot.partials.run-history', ['runs' => $this->activeCase->workflowRuns])
                             @else
                                 <div class="flex items-start gap-2">
                                     <div class="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center text-[10px] font-semibold flex-shrink-0">AI</div>
@@ -440,6 +658,11 @@
                                     </div>
                                 </div>
                             @endif
+
+                        @if ($latestRun)
+                            @include('livewire.copilot.partials.run-trace', ['run' => $latestRun])
+                            @include('livewire.copilot.partials.run-history', ['runs' => $this->activeCase->workflowRuns])
+                        @endif
                         @endif
                     </div>
                 </div>

@@ -11,6 +11,7 @@ use App\Application\Copilot\Retrieval\RetrieveKnowledge;
 use App\Application\Copilot\SubmitConsultation;
 use App\Application\Copilot\Workflow\RunWorkflow;
 use App\Jobs\ProcessDocumentJob;
+use App\Jobs\RunWorkflowJob;
 use App\Models\AuditLog;
 use App\Models\Document;
 use App\Models\DocumentVersion;
@@ -20,14 +21,18 @@ use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\On;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use RuntimeException;
 
 class CopilotChat extends Component
 {
+    #[Url(as: 'case')]
     public ?int $activeCaseId = null;
 
     public ?int $lastWorkflowRunId = null;
+
+    public ?int $streamingRunId = null;
 
     public bool $isSubmitting = false;
 
@@ -78,6 +83,19 @@ class CopilotChat extends Component
         }
 
         $this->budgetSummary = $this->loadBudgetSummary();
+
+        // Honor a valid ?case=<id> (resolved through the ownership-scoped query);
+        // otherwise fall back to the first accessible case.
+        if ($this->activeCaseId !== null) {
+            $requested = $this->baseCasesQuery()->find($this->activeCaseId);
+
+            if ($requested !== null) {
+                $this->activeCaseId = $requested->id;
+                $this->runRetrieval($requested);
+
+                return;
+            }
+        }
 
         $firstCase = $this->baseCasesQuery()->first();
 
@@ -238,23 +256,15 @@ class CopilotChat extends Component
                 throw new RuntimeException('Workflow run not found.');
             }
 
-            $result = app(RunWorkflow::class)->handle($run->id, Auth::id(), $data['situationInput'], $this->selectedModel);
+            RunWorkflowJob::dispatch($run->id, (int) Auth::id(), $data['situationInput'], $this->selectedModel);
 
             $this->activeCaseId = $caseId;
             $this->lastWorkflowRunId = $run->id;
+            $this->streamingRunId = $run->id;
             $this->situationInput = '';
 
-            $message = match ($result->finalState->value) {
-                'PENDING_APPROVAL' => 'Workflow completed. Response is pending officer approval.',
-                'NEEDS_INFORMATION' => 'Additional information is required to complete the analysis.',
-                'CANCELLED' => $result->responseText ?? 'Workflow ended without a generated response.',
-                'FAILED' => $result->isFallback
-                    ? 'Workflow did not complete. Retrieved regulatory information is shown.'
-                    : 'Workflow execution failed. Please try again.',
-                default => 'Consultation created.',
-            };
-
-            $this->dispatch('toast', type: 'info', message: $message);
+            $this->dispatch('workflow-stream-start', runId: $run->id);
+            $this->dispatch('toast', type: 'info', message: 'Workflow started. Streaming progress...');
         } catch (AuthorizationException) {
             $this->dispatch('toast', type: 'error', message: 'You are not authorized to create consultations.');
         } catch (RuntimeException $e) {
@@ -263,6 +273,19 @@ class CopilotChat extends Component
             $this->isSubmitting = false;
             $this->refreshBudgetSummary();
         }
+    }
+
+    public function finishStreaming(): void
+    {
+        $this->streamingRunId = null;
+        unset($this->activeCase);
+
+        $case = $this->activeCase;
+        if ($case !== null) {
+            $this->runRetrieval($case);
+        }
+
+        $this->refreshBudgetSummary();
     }
 
     public function approveResponse(int $runId, ApproveResponse $approve): void
